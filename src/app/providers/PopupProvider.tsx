@@ -1,59 +1,48 @@
 'use client';
-import { createContext, useState } from 'react';
+import { createContext, useMemo, useState } from 'react';
 
 export interface IPopupContext {
 	isOpenPopup: boolean;
 	closePopup: () => void;
 	openPopup: () => void;
 	togglePopup: () => void;
-	openProduct: () => void;
-	closeProduct: () => void;
-	isOpenProduct: boolean;
 	openCart: () => void;
 	closeCart: () => void;
 	isOpenCart: boolean;
 }
+
 interface PopupProps {
 	children: React.ReactNode;
 }
 
+const noop = () => {};
+
 export const PopupContext = createContext<IPopupContext>({
 	isOpenPopup: false,
-	closePopup: () => {},
-	openPopup: () => {},
-	togglePopup: () => {},
-	openProduct: () => {},
-	closeProduct: () => {},
-	openCart: () => {},
-	closeCart: () => {},
-	isOpenProduct: false,
+	closePopup: noop,
+	openPopup: noop,
+	togglePopup: noop,
+	openCart: noop,
+	closeCart: noop,
 	isOpenCart: false,
 });
+
 export const PopupProvider = ({ children }: PopupProps) => {
 	const [isOpenPopup, setIsOpenPopup] = useState(false);
-	const [isOpenProduct, setIsOpenProduct] = useState(false);
 	const [isOpenCart, setIsOpenCart] = useState(false);
 
-	const closePopup = () => setIsOpenPopup(false);
-	const openPopup = () => setIsOpenPopup(true);
-	const togglePopup = () => setIsOpenPopup(prev => !prev);
-	const openProduct = () => setIsOpenProduct(true);
-	const closeProduct = () => setIsOpenProduct(false);
-	const openCart = () => setIsOpenCart(true);
-	const closeCart = () => setIsOpenCart(false);
+	const contextValue = useMemo<IPopupContext>(
+		() => ({
+			isOpenPopup,
+			isOpenCart,
+			closePopup: () => setIsOpenPopup(false),
+			openPopup: () => setIsOpenPopup(true),
+			togglePopup: () => setIsOpenPopup(prev => !prev),
+			openCart: () => setIsOpenCart(true),
+			closeCart: () => setIsOpenCart(false),
+		}),
+		[isOpenPopup, isOpenCart]
+	);
 
-	const contextValue = {
-		closePopup,
-		isOpenPopup,
-		openPopup,
-		togglePopup,
-		closeProduct,
-		openProduct,
-		isOpenProduct,
-		isOpenCart,
-		setIsOpenCart,
-		openCart,
-		closeCart,
-	};
 	return <PopupContext.Provider value={contextValue}>{children}</PopupContext.Provider>;
 };

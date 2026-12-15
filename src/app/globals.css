@@ -7,26 +7,19 @@
 	--foreground: #171717;
 }
 
-@media (prefers-color-scheme: dark) {
-	:root {
-		--background: #0a0a0a;
-		--foreground: #ededed;
-	}
-}
-
 body {
 	color: var(--foreground);
 	background: var(--background);
-	font-family: Arial, Helvetica, sans-serif;
 }
+
 .vertical-before::before {
 	content: '';
 	position: absolute;
 	top: 0;
 	bottom: 0;
-	left: 0; /* Розташування по центру */
-	width: 1px; /* Ширина лінії */
-	background-color: rgb(203 213 225); /* Сірий колір */
+	left: 0;
+	width: 1px;
+	background-color: rgb(203 213 225);
 }
 
 .vertical-after::after {
@@ -34,18 +27,45 @@ body {
 	position: absolute;
 	top: 0;
 	bottom: 0;
-	right: 0; /* Розташування по центру */
-	width: 1px; /* Ширина лінії */
-	background-color: rgb(203 213 225); /* Сірий колір */
+	right: 0;
+	width: 1px;
+	background-color: rgb(203 213 225);
 }
-.horisontal-after::after {
-	content: '';
-	position: absolute;
 
-	bottom: -10px; /* Розташування в самому низу */
-	left: 50%; /* По центру горизонталі */
-	transform: translateX(-50%) rotate(90deg); /* Центрування + обертання */
-	width: 2px; /* Ширина лінії */
-	height: 100%; /* Довжина лінії */
-	background-color: #0a0a0a; /* Колір лінії */
+/* Опис товару приходить як HTML з адмінки OpenCart */
+.product-description p,
+.product-description ul,
+.product-description ol,
+.product-description table {
+	margin-bottom: 0.75em;
+}
+.product-description ul {
+	list-style: disc;
+	padding-left: 1.5em;
+}
+.product-description ol {
+	list-style: decimal;
+	padding-left: 1.5em;
+}
+.product-description h2,
+.product-description h3,
+.product-description h4 {
+	font-weight: 600;
+	margin: 1em 0 0.5em;
+}
+.product-description a {
+	color: #b45309;
+	text-decoration: underline;
+}
+.product-description img {
+	max-width: 100%;
+	height: auto;
+}
+.product-description table {
+	border-collapse: collapse;
+}
+.product-description td,
+.product-description th {
+	border: 1px solid rgb(203 213 225);
+	padding: 0.25em 0.5em;
 }

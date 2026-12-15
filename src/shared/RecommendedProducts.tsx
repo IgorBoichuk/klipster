@@ -1,38 +1,24 @@
-// import Image, { StaticImageData } from 'next/image';   --------------------- можливо буде потрібно коли будуть запити фоток з бази даних
-import Image from 'next/image';
-import React from 'react';
+'use client';
 import { SectionTitle } from './SectionTitle';
-import Clipsest from '../../public/images/clipsest.png';
+import { ProductTile } from './ProductCard';
+import { useRequest } from '@/app/hooks/useRequest';
+import { fetchRecommended } from '@/helpers/api';
 
-interface RecommendedProductsProps {
-	title: string;
-	custom?: string;
-	// image: string | StaticImageData;
-}
+// Популярні товари в наявності з бази
+export const RecommendedProducts = ({ title }: { title: string }) => {
+	const { data: products } = useRequest(signal => fetchRecommended(6, signal), []);
 
-export const RecommendedProducts = ({ title }: RecommendedProductsProps) => {
+	if (!products?.length) return null;
+
 	return (
 		<div>
 			<SectionTitle title={title} />
-			<ul className='grid grid-cols-3 md:grid-cols-5 lg:grid-cols-6 gap-4'>
-				<li className='rounded-xl shadow-md flex items-center justify-center h-full'>
-					<Image src={Clipsest} alt='Category' width={500} className='' />
-				</li>
-				<li className='rounded-xl shadow-md flex items-center justify-center h-full'>
-					<Image src={Clipsest} alt='Category' width={500} className='' />
-				</li>
-				<li className='rounded-xl shadow-md flex items-center justify-center h-full'>
-					<Image src={Clipsest} alt='Category' width={500} className='' />
-				</li>
-				<li className='rounded-xl shadow-md flex items-center justify-center h-full'>
-					<Image src={Clipsest} alt='Category' width={500} className='' />
-				</li>
-				<li className='rounded-xl shadow-md flex items-center justify-center h-full'>
-					<Image src={Clipsest} alt='Category' width={500} className='' />
-				</li>
-				<li className='rounded-xl shadow-md flex items-center justify-center h-full'>
-					<Image src={Clipsest} alt='Category' width={500} className='' />
-				</li>
+			<ul className='grid grid-cols-3 md:grid-cols-5 lg:grid-cols-6 gap-4 3xl:gap-8'>
+				{products.map(product => (
+					<li key={product.id}>
+						<ProductTile product={product} />
+					</li>
+				))}
 			</ul>
 		</div>
 	);

@@ -1,9 +1,9 @@
 'use client';
-import React, { createContext, useContext, useState, ReactNode, useEffect } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, ReactNode } from 'react';
 import { StaticImageData } from 'next/image';
 
-interface CartItem {
-	id: number; // Унікальний ідентифікатор товару
+export interface CartItem {
+	id: number;
 	image: StaticImageData | string;
 	title: string;
 	article: string;
@@ -13,68 +13,74 @@ interface CartItem {
 
 interface CartContextType {
 	partsInCart: CartItem[];
-	setPartsInCart: React.Dispatch<React.SetStateAction<CartItem[]>>;
+	totalPrice: number;
 	addToCart: (item: CartItem) => void;
 	removeFromCart: (id: number) => void;
 	updateQuantity: (id: number, quantity: number) => void;
 	clearCart: () => void;
 }
 
+const STORAGE_KEY = 'cart';
+
 const CartContext = createContext<CartContextType | undefined>(undefined);
+
+const readStoredCart = (): CartItem[] => {
+	try {
+		const stored = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? '[]');
+		return Array.isArray(stored) ? stored : [];
+	} catch {
+		return [];
+	}
+};
 
 export const CartProvider = ({ children }: { children: ReactNode }) => {
 	const [partsInCart, setPartsInCart] = useState<CartItem[]>([]);
+	const isLoaded = useRef(false);
 
-	// Ініціалізація корзини з localStorage
+	// Кошик читаємо після монтування, щоб серверна і клієнтська розмітка збігались
 	useEffect(() => {
-		const localStore = localStorage.getItem('cart');
-		if (localStore) {
-			setPartsInCart(JSON.parse(localStore));
-		}
+		setPartsInCart(readStoredCart());
+		isLoaded.current = true;
 	}, []);
 
-	// Оновлення localStorage при зміні корзини
 	useEffect(() => {
-		localStorage.setItem('cart', JSON.stringify(partsInCart));
+		// Не перезаписуємо збережений кошик порожнім масивом до того, як його прочитали
+		if (isLoaded.current) {
+			localStorage.setItem(STORAGE_KEY, JSON.stringify(partsInCart));
+		}
 	}, [partsInCart]);
 
-	// Додавання товару в корзину
-	const addToCart = (item: CartItem) => {
-		setPartsInCart(prev => {
-			const existingItem = prev.find(cartItem => cartItem.id === item.id);
-			if (existingItem) {
-				// Оновлення кількості, якщо товар вже є
-				return prev.map(cartItem =>
-					cartItem.id === item.id ? { ...cartItem, quantity: cartItem.quantity + item.quantity } : cartItem
-				);
-			}
-			return [...prev, item];
-		});
-	};
-
-	// Видалення товару з корзини
-	const removeFromCart = (id: number) => {
-		setPartsInCart(prev => prev.filter(item => item.id !== id));
-	};
-
-	// Очищення корзини
-	const clearCart = () => {
-		setPartsInCart([]);
-	};
-
-	const updateQuantity = (id: number, quantity: number) => {
+	const addToCart = useCallback((item: CartItem) => {
 		setPartsInCart(prev =>
-			prev.map(
-				item => (item.id === id ? { ...item, quantity: Math.max(1, quantity) } : item) // Мінімум 1
-			)
+			prev.some(cartItem => cartItem.id === item.id)
+				? prev.map(cartItem =>
+						cartItem.id === item.id ? { ...cartItem, quantity: cartItem.quantity + item.quantity } : cartItem
+				  )
+				: [...prev, item]
 		);
-	};
+	}, []);
 
-	return (
-		<CartContext.Provider value={{ partsInCart, setPartsInCart, addToCart, removeFromCart, clearCart, updateQuantity }}>
-			{children}
-		</CartContext.Provider>
+	const removeFromCart = useCallback((id: number) => {
+		setPartsInCart(prev => prev.filter(item => item.id !== id));
+	}, []);
+
+	const clearCart = useCallback(() => setPartsInCart([]), []);
+
+	const updateQuantity = useCallback((id: number, quantity: number) => {
+		setPartsInCart(prev => prev.map(item => (item.id === id ? { ...item, quantity: Math.max(1, quantity) } : item)));
+	}, []);
+
+	const totalPrice = useMemo(
+		() => partsInCart.reduce((sum, part) => sum + part.price * part.quantity, 0),
+		[partsInCart]
 	);
+
+	const value = useMemo(
+		() => ({ partsInCart, totalPrice, addToCart, removeFromCart, clearCart, updateQuantity }),
+		[partsInCart, totalPrice, addToCart, removeFromCart, clearCart, updateQuantity]
+	);
+
+	return <CartContext.Provider value={value}>{children}</CartContext.Provider>;
 };
 
 export const useCart = (): CartContextType => {

@@ -1,50 +1,35 @@
-// FilterBySection.tsx
-import useCategories from '@/app/hooks/useCategories';
-import { useCategory } from '@/app/providers/CategoryContext';
-import { useRouter, useSearchParams } from 'next/navigation';
-const FilterBySection = (): JSX.Element => {
-	const searchParams = useSearchParams(); // Отримуємо URLSearchParams
-	const sectionFromUrl = searchParams?.get('section') ?? null;
-	const { sectionName, setSectionName } = useCategory();
+import Link from 'next/link';
+import { cn } from '@/config';
+import type { Category } from '@/types';
 
-	const { sections } = useCategories(sectionFromUrl);
-	const router = useRouter();
-	const handleSectionClick = (sectionFromUrl: string, sectionForName: string) => {
-		setSectionName(sectionForName);
-		const newPathName =
-			sectionFromUrl === 'reset'
-				? ''
-				: sectionFromUrl
-						?.trim()
-						.toLowerCase()
-						.replace(/[^a-zа-я0-9\s]/gi, '')
-						.replace(/\s+/g, '-');
-		router.push(`/categories?section=${newPathName}`);
-	};
+interface FilterBySectionProps {
+	sections: Category[];
+	activeSlug: string | null;
+}
 
+const buttonClass = (isActive: boolean) =>
+	cn(
+		'block border rounded-xl p-2 text-sm 3xl:text-xl 3xl:p-4 text-center',
+		isActive ? 'bg-cyellow text-cwhite' : 'bg-cwhite text-cblack hover:border-cyellow'
+	);
+
+// Активний розділ визначається з URL, тому підсвічування коректне і після переходу з головної
+const FilterBySection = ({ sections, activeSlug }: FilterBySectionProps) => {
 	return (
-		<div className='grid grid-cols-1 gap-4 py-4 '>
-			<button
-				className={`${
-					!sectionName || sectionName === 'Всі категорії' ? 'bg-cyellow text-cwhite' : 'bg-cwhite text-cblack'
-				} border rounded-xl   p-2 text-sm`}
-				onClick={() => handleSectionClick('reset', 'Всі категорії')}
-			>
+		<nav className='grid grid-cols-1 gap-4 3xl:gap-6 py-4'>
+			<Link href='/categories' className={buttonClass(!activeSlug)}>
 				Всі категорії
-			</button>
-			{sections.map((section, index) => (
-				<button
-					key={index}
-					value={section.section_ua}
-					onClick={() => handleSectionClick(section.section_en, section.section_ua)} // Перехід на нову сторінку з фільтром
-					className={`${
-						sectionName === section.section_ua ? 'bg-cyellow text-cwhite' : 'bg-cwhite text-cblack'
-					} border rounded-xl p-2 text-sm`}
+			</Link>
+			{sections.map(section => (
+				<Link
+					key={section.id}
+					href={`/categories?section=${encodeURIComponent(section.slug)}`}
+					className={buttonClass(activeSlug === section.slug)}
 				>
-					{section.section_ua}
-				</button>
+					{section.name}
+				</Link>
 			))}
-		</div>
+		</nav>
 	);
 };
 

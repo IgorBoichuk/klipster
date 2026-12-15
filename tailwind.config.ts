@@ -2,8 +2,6 @@ import type { Config } from 'tailwindcss';
 
 const config: Config = {
 	content: [
-		'./src/pages/**/*.{js,ts,jsx,tsx,mdx}',
-		'./src/components/**/*.{js,ts,jsx,tsx,mdx}',
 		'./src/app/**/*.{js,ts,jsx,tsx,mdx}',
 		'./src/shared/**/*.{js,ts,jsx,tsx,mdx}',
 	],
@@ -24,7 +22,8 @@ const config: Config = {
 			},
 		},
 		fontFamily: {
-			sans: ['Lora', 'sans-serif'],
+			// Шрифт підключається через next/font у layout.tsx і доступний через CSS-змінну
+			sans: ['var(--font-lora)', 'Lora', 'serif'],
 		},
 		screens: {
 			sm: '640px',
@@ -32,6 +31,7 @@ const config: Config = {
 			lg: '1024px',
 			xl: '1366px',
 			'2xl': '1920px',
+			'3xl': '2560px', // 2K (2560×1440)
 		},
 		animation: {
 			spin: 'spin 2s linear infinite', // Створює обертання

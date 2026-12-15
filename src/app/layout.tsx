@@ -1,52 +1,45 @@
 import type { Metadata } from 'next';
 import { Lora } from 'next/font/google';
+import { Suspense } from 'react';
 import './globals.css';
 import { Header } from '@/shared/components/Header';
 import { Footer } from '@/shared/components/Footer';
 import { PopupProvider } from './providers/PopupProvider';
-import { ReviewedGoods } from '@/shared/ReviewedGoods';
-import Bolt from '../../public/images/bolts.png';
-import { Container } from '@/shared/Container';
-import { Suspense } from 'react';
-import { Loader } from '@/shared/Loader';
-import { CategoryProvider } from './providers/CategoryContext';
 import { CartProvider } from './providers/CartContext';
+import { ReviewedGoods } from '@/shared/ReviewedGoods';
+import { Container } from '@/shared/Container';
+import { Loader } from '@/shared/Loader';
 
 const lora = Lora({
-	subsets: ['latin'],
+	subsets: ['latin', 'cyrillic'],
 	variable: '--font-lora',
+	display: 'swap',
 });
 
 export const metadata: Metadata = {
 	title: 'Klipster',
 	description: 'Магазин автомобільних кріплень та аксесуарів',
+	icons: { icon: '/favicon.svg' },
 };
 
-export default async function RootLayout({
+export default function RootLayout({
 	children,
 }: Readonly<{
 	children: React.ReactNode;
 }>) {
 	return (
-		<html lang='ua' className={` ${lora.variable}  font-sans dark`}>
-			<head>
-				<link rel='icon' href='/favicon.svg' sizes='any' />
-			</head>
-			<body className='font-sans'>
-				<Suspense fallback={<Loader />}>
-					<CartProvider>
-						<CategoryProvider>
-							<PopupProvider>
-								<Header />
-								<Container>
-									{children}
-									<ReviewedGoods image={Bolt} title={'Ви переглядали'} />
-								</Container>
-								<Footer />
-							</PopupProvider>
-						</CategoryProvider>
-					</CartProvider>
-				</Suspense>
+		<html lang='uk' className={lora.variable}>
+			<body className='font-sans flex flex-col min-h-screen'>
+				<CartProvider>
+					<PopupProvider>
+						<Header />
+						<Container custom='flex-1 w-full'>
+							<Suspense fallback={<Loader />}>{children}</Suspense>
+							<ReviewedGoods title='Ви переглядали' />
+						</Container>
+						<Footer />
+					</PopupProvider>
+				</CartProvider>
 			</body>
 		</html>
 	);

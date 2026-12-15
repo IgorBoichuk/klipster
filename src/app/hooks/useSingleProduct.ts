@@ -1,39 +1,30 @@
-import { useEffect, useState } from 'react';
-import { Product } from '@/types';
-import fetchSingleProduct from '@/helpers/fetchSingleProduct';
-import { useCategory } from '../providers/CategoryContext';
-import { usePathname } from 'next/navigation';
+import { useParams } from 'next/navigation';
+import { fetchSingleProduct } from '@/helpers/api';
+import { useRequest } from './useRequest';
+import { safeDecode } from '@/config';
+
+/**
+ * URL товару має вигляд /categories/<категорія>/<seo-адреса>-<id>.
+ * Адреса сама містить дефіси, тому id — це завжди останній сегмент.
+ */
+const parseProductId = (slug: string | undefined): number | null => {
+	const id = Number(safeDecode(slug ?? '').split('-').pop());
+	return Number.isInteger(id) && id > 0 ? id : null;
+};
 
 const useSingleProduct = () => {
-	const [singleProduct, setSingleProduct] = useState<Product | null>(null);
+	const params = useParams<{ product: string }>();
+	const productId = parseProductId(params?.product);
 
-	const { categorySlug } = useCategory();
-	const pathFromUrl = usePathname();
-
-	useEffect(() => {
-		const catSlug = pathFromUrl?.split('/')[2];
-		const partName = pathFromUrl?.split('/')[3];
-		const partId = partName?.split('-')[1];
-
-		if (!catSlug || !partId) {
-			console.warn('Missing category slug or product ID in the URL');
-			return;
-		}
-
-		const loadProduct = async () => {
-			try {
-				const product = await fetchSingleProduct(catSlug, parseInt(partId, 10));
-				setSingleProduct(product); // Оновлюємо стан об'єктом продукту
-			} catch (error) {
-				console.error('Failed to fetch single product:', error);
-			}
-		};
-
-		loadProduct();
-	}, [pathFromUrl, categorySlug]);
+	const { data, error, isLoading } = useRequest(
+		signal => (productId ? fetchSingleProduct(productId, signal) : null),
+		[productId]
+	);
 
 	return {
-		singleProduct,
+		singleProduct: data,
+		isLoading,
+		error: productId ? error : 'Товар не знайдено',
 	};
 };
 

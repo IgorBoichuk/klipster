@@ -1,40 +1,38 @@
 'use client';
 
+import { useEffect } from 'react';
 import { usePopup } from '@/app/hooks/usePopup';
-import { useRouter } from 'next/navigation';
-import { useRef } from 'react';
+import { cn } from '@/config';
 
 interface PopupProps {
 	children?: React.ReactNode;
-	navMenu?: boolean;
-	custom?: string;
 	customOverlay?: string;
-	currentPathLink?: string | null;
 }
 
-export const Popup = ({ children, customOverlay, currentPathLink }: PopupProps) => {
-	const popupRef = useRef(null);
-	const { closePopup, closeProduct, closeCart } = usePopup(); // Отримуємо функції з контексту
-	const router = useRouter();
+// Напівпрозорий фон на весь екран; клік по ньому або Escape закриває всі вікна
+export const Popup = ({ children, customOverlay }: PopupProps) => {
+	const { closePopup, closeCart } = usePopup();
 
-	const handleClickOutside = (e: React.MouseEvent<HTMLDivElement, MouseEvent>) => {
-		if (e.target === popupRef.current) {
-			closePopup();
-			closeProduct();
-			closeCart();
-			if (currentPathLink) {
-				router.replace(currentPathLink);
+	useEffect(() => {
+		const onKeyDown = (event: KeyboardEvent) => {
+			if (event.key === 'Escape') {
+				closePopup();
+				closeCart();
 			}
+		};
+		document.addEventListener('keydown', onKeyDown);
+		return () => document.removeEventListener('keydown', onKeyDown);
+	}, [closePopup, closeCart]);
+
+	const handleClickOutside = (event: React.MouseEvent<HTMLDivElement>) => {
+		if (event.target === event.currentTarget) {
+			closePopup();
+			closeCart();
 		}
 	};
 
 	return (
-		<div
-			ref={popupRef}
-			onClick={handleClickOutside}
-			className={`absolute z-50 w-full h-[100vh] top-0 left-0 
-      ${customOverlay ? customOverlay : ''}`}
-		>
+		<div onClick={handleClickOutside} className={cn('fixed inset-0 z-50', customOverlay)}>
 			{children}
 		</div>
 	);

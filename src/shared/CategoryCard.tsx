@@ -1,40 +1,29 @@
-import Image, { StaticImageData } from 'next/image';
+import Image from 'next/image';
 import Link from 'next/link';
-import React from 'react';
+import Placeholder from '../../public/images/clipsest.png';
 
 interface CategoryCardProps {
 	title: string;
-	pathname?: string;
-	custom?: string;
-	image?: string | StaticImageData;
-	isCategory?: boolean;
-	categoryId?: string;
-	onClick?: () => void; // Додаємо обробник кліку
+	href: string;
+	image: string | null;
+	count?: number;
 }
 
-export const CategoryCard = ({ image, title, pathname, isCategory, onClick }: CategoryCardProps) => {
-	const pathToCatalog = 'https://klipster.com.ua';
-
-	const href = isCategory
-		? `/categories/${pathname}` // Якщо на сторінці категорій — ведемо на сторінку з товарами
-		: pathname
-		? `/categories?section=${pathname}` // Якщо на головній — ведемо на фільтри
-		: '/categories';
-
-	// Обробка кліку
-	const handleClick = () => {
-		if (onClick) {
-			onClick();
-		}
-	};
-
+export const CategoryCard = ({ image, title, href, count }: CategoryCardProps) => {
 	return (
-		<Link href={href} className='relative block rounded-xl shadow-md overflow-hidden h-full' onClick={handleClick}>
-			{image && (
-				<Image src={`${pathToCatalog}${image}`} alt='Category card' width={500} height={500} unoptimized className='' />
-			)}
-			<div className='absolute flex justify-center items-center inset-x-0 bottom-0 bg-slate-500 bg-opacity-15 backdrop-blur-md rounded-b-xl w-full h-1/5'>
-				<p className='leading-none text-base text-center'>{title}</p>
+		<Link href={href} className='relative block rounded-xl shadow-md overflow-hidden h-full bg-cwhite group'>
+			<div className='relative aspect-square'>
+				<Image
+					src={image ?? Placeholder}
+					alt={title}
+					fill
+					sizes='(min-width: 2560px) 15vw, (min-width: 1024px) 20vw, (min-width: 768px) 30vw, 50vw'
+					className='object-contain p-2 transition-transform group-hover:scale-105'
+				/>
+			</div>
+			<div className='absolute flex flex-col justify-center items-center inset-x-0 bottom-0 bg-slate-500 bg-opacity-15 backdrop-blur-md rounded-b-xl w-full min-h-[20%] px-1 py-1'>
+				<p className='leading-tight text-sm md:text-base 3xl:text-2xl text-center'>{title}</p>
+				{count !== undefined && <p className='text-xs 3xl:text-base text-slate-600'>{count} товарів</p>}
 			</div>
 		</Link>
 	);
