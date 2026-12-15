@@ -121,6 +121,14 @@ const TABLES = [
 		PRIMARY KEY (order_id)
 	) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`,
 
+	// Скільки товару списано зі складу замовленням — щоб при скасуванні повернути рівно це
+	`CREATE TABLE IF NOT EXISTS klip_order_stock (
+		order_id INT NOT NULL,
+		product_id INT NOT NULL,
+		quantity INT NOT NULL,
+		PRIMARY KEY (order_id, product_id)
+	) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`,
+
 	// Останній стан доставки ЕН зі служби (відстеження)
 	`CREATE TABLE IF NOT EXISTS klip_shipment_tracking (
 		order_id INT NOT NULL,

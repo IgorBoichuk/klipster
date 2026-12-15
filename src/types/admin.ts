@@ -149,6 +149,8 @@ export interface AdminAttributeRow {
 	groupName: string;
 	sortOrder: number;
 	productCount: number; // скільки товарів мають цю характеристику
+	values: string[]; // найчастіші значення (до 6)
+	valueCount: number; // скільки всього різних значень
 }
 
 export type AdminAttributeSort = 'name' | 'group' | 'sort' | 'products';
@@ -166,6 +168,12 @@ export interface AdminAttributeForm {
 	groupId: number;
 	sortOrder: number;
 	productCount?: number;
+	values?: AdminAttributeValue[];
+}
+
+export interface AdminAttributeValue {
+	value: string;
+	productCount: number;
 }
 
 export interface AdminAttributeGroup {

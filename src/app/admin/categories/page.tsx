@@ -9,7 +9,8 @@ import type { AdminCategory } from '@/types/admin';
 const AdminCategories = () => {
 	const { data, error } = useAdminData<AdminCategory[]>('/categories');
 	const [search, setSearch] = useState('');
-	const [collapsed, setCollapsed] = useState<Set<number>>(new Set());
+	// Розгорнуті гілки; за замовчуванням дерево згорнуте — видно лише кореневі категорії
+	const [expanded, setExpanded] = useState<Set<number>>(new Set());
 
 	const hasChildren = useMemo(() => new Set((data ?? []).map(category => category.parentId)), [data]);
 
@@ -20,16 +21,16 @@ const AdminCategories = () => {
 		// Ховаємо підкатегорії згорнутих гілок
 		const hidden = new Set<number>();
 		return list.filter(category => {
-			if (hidden.has(category.parentId) || collapsed.has(category.parentId)) {
+			if (category.level > 0 && (hidden.has(category.parentId) || !expanded.has(category.parentId))) {
 				hidden.add(category.id);
 				return false;
 			}
 			return true;
 		});
-	}, [data, search, collapsed]);
+	}, [data, search, expanded]);
 
 	const toggle = (id: number) =>
-		setCollapsed(prev => {
+		setExpanded(prev => {
 			const next = new Set(prev);
 			if (next.has(id)) next.delete(id);
 			else next.add(id);
@@ -61,10 +62,10 @@ const AdminCategories = () => {
 					className={cn(inputClass, 'max-w-md')}
 					aria-label='Пошук категорії'
 				/>
-				<button type='button' className='text-sm 3xl:text-lg text-slate-600 underline' onClick={() => setCollapsed(new Set(data.filter(c => c.level === 0).map(c => c.id)))}>
+				<button type='button' className='text-sm 3xl:text-lg text-slate-600 underline' onClick={() => setExpanded(new Set())}>
 					Згорнути все
 				</button>
-				<button type='button' className='text-sm 3xl:text-lg text-slate-600 underline' onClick={() => setCollapsed(new Set())}>
+				<button type='button' className='text-sm 3xl:text-lg text-slate-600 underline' onClick={() => setExpanded(new Set(hasChildren))}>
 					Розгорнути все
 				</button>
 			</div>
@@ -90,9 +91,9 @@ const AdminCategories = () => {
 												type='button'
 												onClick={() => toggle(category.id)}
 												className='w-5 text-slate-500'
-												aria-label={collapsed.has(category.id) ? 'Розгорнути' : 'Згорнути'}
+												aria-label={expanded.has(category.id) ? 'Згорнути' : 'Розгорнути'}
 											>
-												{collapsed.has(category.id) ? '▸' : '▾'}
+												{expanded.has(category.id) ? '▾' : '▸'}
 											</button>
 										) : (
 											<span className='w-5' />
