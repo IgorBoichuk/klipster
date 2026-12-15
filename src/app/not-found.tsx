@@ -1,3 +1,5 @@
+import { ErrorPage } from '@/shared/ErrorPage';
+
 export default function NotFound() {
-	return <p>not-found</p>;
+	return <ErrorPage message='Сторінку не знайдено' />;
 }

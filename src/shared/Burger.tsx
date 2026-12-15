@@ -1,5 +1,4 @@
 'use client';
-import React from 'react';
 import Image from 'next/image';
 import BurgerMenu from '../../public/svg/burger.svg';
 import Cross from '../../public/svg/cross.svg';
@@ -10,22 +9,21 @@ import { usePopup } from '@/app/hooks/usePopup';
 export const Burger = () => {
 	const { isOpenPopup, togglePopup } = usePopup();
 	return (
-		<div>
-			<button type='button' onClick={togglePopup} className='relative z-10 flex lg:hidden w-6 h-6 items-center'>
-				{isOpenPopup ? (
-					<Image src={Cross} fill={true} alt='Menu button close' />
-				) : (
-					<Image src={BurgerMenu} fill={true} alt='Menu button' />
-				)}
+		<div className='lg:hidden'>
+			<button
+				type='button'
+				onClick={togglePopup}
+				aria-label={isOpenPopup ? 'Закрити меню' : 'Відкрити меню'}
+				aria-expanded={isOpenPopup}
+				className='relative z-[60] flex w-6 h-6 items-center'
+			>
+				<Image src={isOpenPopup ? Cross : BurgerMenu} fill alt='' />
 			</button>
-			{isOpenPopup ? (
-				<Popup
-					custom='flex flex-col p-2 right-2 w-[70%] sm:w-1/2 md:w-[50%] lg:w-[40%] py-[15px] lg:hidden bg-cyellow'
-					navMenu
-				>
-					<NavMenu custom='flex-col' burger />
+			{isOpenPopup && (
+				<Popup>
+					<NavMenu burger />
 				</Popup>
-			) : null}
+			)}
 		</div>
 	);
 };

@@ -1,28 +1,32 @@
-import React from 'react';
-import Image, { StaticImageData } from 'next/image';
+'use client';
+import { useEffect, useState } from 'react';
 import { SectionTitle } from './SectionTitle';
-import Clipsest from '../../public/images/clipsest.png';
+import { ProductTile } from './ProductCard';
+import { readViewedProducts, VIEWED_EVENT } from '@/helpers/viewedProducts';
+import type { ProductSummary } from '@/types';
 
-interface ReviewedGoodsProps {
-	title: string;
-	image: string | StaticImageData;
-	custom?: string;
-}
+// Останні переглянуті товари (зберігаються в браузері користувача)
+export const ReviewedGoods = ({ title }: { title: string }) => {
+	const [products, setProducts] = useState<ProductSummary[]>([]);
 
-export const ReviewedGoods = ({ image, title }: ReviewedGoodsProps) => {
+	useEffect(() => {
+		const update = () => setProducts(readViewedProducts());
+		update();
+		window.addEventListener(VIEWED_EVENT, update);
+		return () => window.removeEventListener(VIEWED_EVENT, update);
+	}, []);
+
+	if (products.length === 0) return null;
+
 	return (
-		<div className='pb-10'>
+		<div className='pb-10 3xl:pb-16'>
 			<SectionTitle title={title} />
-			<ul className='grid grid-cols-3 md:grid-cols-5 lg:grid-cols-6 gap-4'>
-				<li className='rounded-xl shadow-md flex items-center justify-center h-full'>
-					<Image src={image} width={500} alt='' />
-				</li>
-				<li className='rounded-xl shadow-md flex items-center justify-center h-full'>
-					<Image src={Clipsest} width={500} alt='' />
-				</li>
-				<li className='rounded-xl shadow-md flex items-center justify-center h-full'>
-					<Image src={image} width={500} alt='' />
-				</li>
+			<ul className='grid grid-cols-3 md:grid-cols-5 lg:grid-cols-6 gap-4 3xl:gap-8'>
+				{products.slice(0, 6).map(product => (
+					<li key={product.id}>
+						<ProductTile product={product} />
+					</li>
+				))}
 			</ul>
 		</div>
 	);

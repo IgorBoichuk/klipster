@@ -1,9 +1,10 @@
-import React from 'react';
+import { cn } from '@/config';
+
 interface SectionTitleProps {
 	title: string | null;
 	custom?: string;
 }
 
 export const SectionTitle = ({ title, custom }: SectionTitleProps) => {
-	return <h2 className={`text-left text-xl py-6 font-medium 	${custom ? custom : ' '}`}>{title}</h2>;
+	return <h2 className={cn('text-left text-xl 3xl:text-3xl py-6 3xl:py-10 font-medium', custom)}>{title}</h2>;
 };

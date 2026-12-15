@@ -1,3 +1,8 @@
+// ⚠️ Ця схема описує робочу базу OpenCart-магазину (myparts).
+// Сайт тільки ЧИТАЄ з неї. НЕ запускайте `prisma db push` і `prisma migrate` —
+// вони змінять або видалять таблиці магазину.
+// Щоб оновити опис таблиць після змін у базі: `npx prisma db pull --print` і перенести потрібні моделі вручну.
+
 generator client {
   provider = "prisma-client-js"
 }
@@ -7,53 +12,165 @@ datasource db {
   url      = env("DATABASE_URL")
 }
 
-model categories {
-  id              Int    @id @default(autoincrement())
-  category_en     String @db.Text
-  category_ru     String @db.TinyText
-  category_ua     String @db.TinyText
-  category_slug   String @db.TinyText
-  section_en      String @db.Text
-  section_ru      String @db.TinyText
-  section_ua      String @db.TinyText
-  section_slug    String @db.TinyText
-  section_raitng  Int
-  category_raitng Int
-  photo_section   String @db.Text
-  photo_category  String @db.Text
+model oc_product {
+  product_id      Int      @id @default(autoincrement())
+  model           String   @db.VarChar(64)
+  sku             String   @db.VarChar(64)
+  upc             String   @db.VarChar(12)
+  ean             String   @db.VarChar(14)
+  jan             String   @db.VarChar(13)
+  isbn            String   @db.VarChar(17)
+  mpn             String   @db.VarChar(64)
+  location        String   @db.VarChar(128)
+  quantity        Int      @default(0)
+  stock_status_id Int
+  image           String?  @db.VarChar(255)
+  manufacturer_id Int
+  shipping        Boolean  @default(true)
+  price           Decimal  @default(0.0000) @db.Decimal(15, 4)
+  points          Int      @default(0)
+  tax_class_id    Int
+  date_available  DateTime @default(dbgenerated("'0000-00-00'")) @db.Date
+  weight          Decimal  @default(0.00000000) @db.Decimal(15, 8)
+  weight_class_id Int      @default(0)
+  length          Decimal  @default(0.00000000) @db.Decimal(15, 8)
+  width           Decimal  @default(0.00000000) @db.Decimal(15, 8)
+  height          Decimal  @default(0.00000000) @db.Decimal(15, 8)
+  length_class_id Int      @default(0)
+  subtract        Boolean  @default(true)
+  minimum         Int      @default(1)
+  sort_order      Int      @default(0)
+  status          Boolean  @default(false)
+  viewed          Int      @default(0)
+  date_added      DateTime @db.DateTime(0)
+  date_modified   DateTime @db.DateTime(0)
+  unixml_feed     String   @db.VarChar(32)
+  unixml_link     String   @db.Text
+  noindex         Boolean  @default(true)
+  import_batch    String?  @db.VarChar(64)
+  oct_stickers    String   @db.Text
 }
 
-model partsitems {
-  id                 Int     @id @default(autoincrement())
-  brand              String  @db.VarChar(20)
-  item_number        String  @db.VarChar(10)
-  name_ru            String? @db.VarChar(100)
-  name_ua            String  @db.VarChar(100)
-  category_ua        String  @db.VarChar(100)
-  category_ru        String? @db.VarChar(100)
-  category_en        String? @db.VarChar(100)
-  category_slug      String  @db.TinyText
-  type               String? @db.VarChar(100)
-  view               String? @db.VarChar(100)
-  subview            String? @db.VarChar(100)
-  color              String? @db.VarChar(100)
-  material           String? @db.VarChar(100)
-  installation_place String? @db.VarChar(100)
-  description_ru     String? @db.Text
-  description_ua     String? @db.Text
-  availability       Int
-  price              Int
-  photo              String  @db.VarChar(255)
+model oc_product_description {
+  product_id       Int
+  language_id      Int
+  name             String @db.VarChar(255)
+  description      String @db.Text
+  tag              String @db.Text
+  meta_title       String @db.VarChar(255)
+  meta_description String @db.VarChar(255)
+  meta_keyword     String @db.VarChar(255)
+  meta_h1          String @db.VarChar(255)
+
+  @@id([product_id, language_id])
+  @@index([name], map: "name")
 }
 
-/// The underlying table does not contain a valid unique identifier and can therefore currently not be handled by Prisma Client.
-model users {
-  id       Int     @id @default(autoincrement())
-  name     String? @db.TinyText
-  lastname String? @db.TinyText
-  phone    String? @db.TinyText
-  email    String? @db.TinyText
-  password String? @db.TinyText
+model oc_product_image {
+  product_image_id Int     @id @default(autoincrement())
+  product_id       Int
+  image            String? @db.VarChar(255)
+  sort_order       Int     @default(0)
 
-  @@ignore
+  @@index([product_id], map: "product_id")
 }
+
+model oc_product_to_category {
+  product_id    Int
+  category_id   Int
+  main_category Boolean @default(false)
+
+  @@id([product_id, category_id])
+  @@index([category_id], map: "category_id")
+}
+
+model oc_product_attribute {
+  product_id   Int
+  attribute_id Int
+  language_id  Int
+  text         String @db.Text
+
+  @@id([product_id, attribute_id, language_id])
+}
+
+model oc_attribute {
+  attribute_id       Int @id @default(autoincrement())
+  attribute_group_id Int
+  sort_order         Int
+}
+
+model oc_attribute_description {
+  attribute_id Int
+  language_id  Int
+  name         String @db.VarChar(64)
+
+  @@id([attribute_id, language_id])
+}
+
+model oc_category {
+  category_id      Int      @id @default(autoincrement())
+  image            String?  @db.VarChar(255)
+  oct_image        String?  @db.VarChar(255)
+  parent_id        Int      @default(0)
+  top              Boolean
+  column           Int
+  sort_order       Int      @default(0)
+  status           Boolean
+  page_group_links String   @db.Text
+  date_added       DateTime @db.DateTime(0)
+  date_modified    DateTime @db.DateTime(0)
+  noindex          Boolean  @default(true)
+  code             String?  @db.VarChar(64)
+
+  @@index([parent_id], map: "parent_id")
+}
+
+model oc_category_description {
+  category_id      Int
+  language_id      Int
+  name             String @db.VarChar(255)
+  description      String @db.Text
+  meta_title       String @db.VarChar(255)
+  meta_description String @db.VarChar(255)
+  meta_keyword     String @db.VarChar(255)
+  meta_h1          String @db.VarChar(255)
+
+  @@id([category_id, language_id])
+  @@index([name], map: "name")
+}
+
+model oc_category_path {
+  category_id Int
+  path_id     Int
+  level       Int
+
+  @@id([category_id, path_id])
+}
+
+model oc_seo_url {
+  seo_url_id  Int    @id @default(autoincrement())
+  store_id    Int
+  language_id Int
+  query       String @db.VarChar(255)
+  keyword     String @db.VarChar(255)
+
+  @@index([keyword], map: "keyword")
+  @@index([query], map: "query")
+}
+
+model oc_manufacturer {
+  manufacturer_id Int     @id @default(autoincrement())
+  name            String  @db.VarChar(64)
+  image           String? @db.VarChar(255)
+  sort_order      Int
+  noindex         Boolean @default(true)
+}
+
+model oc_stock_status {
+  stock_status_id Int    @default(autoincrement())
+  language_id     Int
+  name            String @db.VarChar(32)
+
+  @@id([stock_status_id, language_id])
+}
+

@@ -1,8 +1,7 @@
-// 'use client';
-// import React from 'react';
 import { SingleProductCrad } from '@/shared/SingleProductCrad';
 
-const ProdctPage = () => {
+const ProductPage = () => {
 	return <SingleProductCrad />;
 };
-export default ProdctPage;
+
+export default ProductPage;

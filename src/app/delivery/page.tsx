@@ -1,13 +1,10 @@
-import { Container } from '@/shared/Container';
 import { SectionTitle } from '@/shared/SectionTitle';
 import React from 'react';
 
 const Delivery = () => {
 	return (
-		<Container>
-			<div>
-				<SectionTitle title='Оплата і доставка' />
-			</div>
+		<div className='pb-6 text-base 3xl:text-xl'>
+			<SectionTitle title='Оплата і доставка' />
 			<p className='font-bold'>Доставка:</p>
 			<p className='p-1'>
 				Відправка по будням. При замовленні і оплаті замовлення до 10:00 відправка відбудеться в той же день, якщо
@@ -30,7 +27,7 @@ const Delivery = () => {
 			<p className='p-1'>РНОКПП/ЄДРПОУ 3158800560</p>
 			<p className='p-1 font-bold'>Призначення платежу: За автотовари</p>
 			<p className='p-1'>Після оплати по реквізитам обов&apos;язково скинути скрін оплати на вайбер.</p>
-		</Container>
+		</div>
 	);
 };
 
