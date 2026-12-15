@@ -1,6 +1,6 @@
 import type { NextApiRequest, NextApiResponse } from 'next';
 import type { ActiveFilters } from '@/types';
-import { FILTERS } from './catalog';
+import { isFilterParam } from '@/config';
 
 type Query = NextApiRequest['query'];
 
@@ -13,13 +13,14 @@ export const positiveInt = (value: Query[string], fallback: number, max = Number
 	return Number.isInteger(number) && number >= 1 && number <= max ? number : null;
 };
 
-// ?brand=Audi&brand=BMW → { brand: ['Audi', 'BMW'] }
+// ?brand=Audi&brand=BMW&f52=Чорний → { brand: ['Audi', 'BMW'], f52: ['Чорний'] }
 export const parseFilters = (query: Query): ActiveFilters => {
 	const filters: ActiveFilters = {};
-	for (const { key } of FILTERS) {
-		const raw = query[key];
+	for (const [key, raw] of Object.entries(query)) {
+		if (!isFilterParam(key)) continue;
 		const values = (Array.isArray(raw) ? raw : raw ? [raw] : []).map(value => value.trim()).filter(Boolean);
 		if (values.length) filters[key] = Array.from(new Set(values)).slice(0, 50);
+		if (Object.keys(filters).length >= 20) break;
 	}
 	return filters;
 };

@@ -1,22 +1,26 @@
 /**
- * Каталог із бази OpenCart (myparts). Лише читання.
+ * Каталог із бази OpenCart (myparts) для вітрини. Лише читання.
  *
  * Дерево категорій і легкий індекс товарів (категорії, атрибути для фільтрів, текст для пошуку)
  * завантажуються одним махом і кешуються на CACHE_TTL. Фільтрація, підрахунок значень фільтрів
  * і пошук відбуваються в пам'яті, а з бази дочитуються тільки товари поточної сторінки.
+ *
+ * Які характеристики показувати в товарі і які з них фільтри, задається в адмінці для категорії
+ * (таблиця klip_category_attribute). Категорія без власних налаштувань бере їх у найближчого батька,
+ * а якщо їх немає ніде — показуються всі характеристики, крім технічних, і основні фільтри.
  */
 import { Prisma } from '@prisma/client';
 import prisma from '../../prisma/lib/prisma';
 import { decodeText, descriptionToHtml } from './html';
 import { getShopSettings, isOrderable, type ShopSettings } from './settings';
-import { safeDecode } from '@/config';
+import { ensureSiteTables } from './schema';
+import { FILTER_ALIASES, filterKeyOf, safeDecode } from '@/config';
 import type {
 	ActiveFilters,
 	Category,
 	CategoryPage,
 	CategoryRef,
 	Facet,
-	FilterKey,
 	ProductDetails,
 	ProductsPage,
 	ProductSummary,
@@ -24,19 +28,14 @@ import type {
 
 const LANGUAGE_ID = 1; // Українська — єдина мова в магазині
 const STORE_ID = 0;
-const HIDDEN_ATTRIBUTE_GROUP_IDS = [12]; // «Технічний параметр»: prom id, RZ ID, epic_id
+export const HIDDEN_ATTRIBUTE_GROUP_IDS = [12]; // «Технічний параметр»: prom id, RZ ID, epic_id
 const CACHE_TTL = 10 * 60 * 1000;
 export const MAX_PAGE_SIZE = 100;
 
 const IMAGE_BASE_URL = (process.env.IMAGE_BASE_URL || 'https://genox.com.ua/image/').replace(/\/?$/, '/');
 
-// Атрибути OpenCart, за якими працюють фільтри на сторінці категорії
-export const FILTERS: Array<{ key: FilterKey; attributeId: number; name: string }> = [
-	{ key: 'brand', attributeId: 37, name: 'Марка автомобіля' },
-	{ key: 'model', attributeId: 40, name: 'Модель автомобіля' },
-	{ key: 'place', attributeId: 27, name: 'Місце встановлення' },
-	{ key: 'color', attributeId: 25, name: 'Колір' },
-];
+// Фільтри категорій, для яких в адмінці ще нічого не налаштовано
+const DEFAULT_FILTER_IDS = Object.values(FILTER_ALIASES);
 
 // ---------- допоміжне ----------
 
@@ -53,16 +52,29 @@ const productSlug = (keyword: string | null, id: number) => {
 const byOrderThenName = <T extends { sortOrder: number; name: string }>(a: T, b: T) =>
 	a.sortOrder - b.sortOrder || a.name.localeCompare(b.name, 'uk');
 
+// Версія каталогу: адмінка збільшує її після змін, і всі кеші перечитують дані.
+// Лежить у globalThis, бо кожен API-маршрут може мати власну копію цього модуля
+const versionHolder = globalThis as unknown as { klipCatalogVersion?: number };
+const catalogVersion = () => versionHolder.klipCatalogVersion ?? 0;
+
+/** Скидає кеш каталогу після змін в адмінці */
+export const invalidateCatalog = () => {
+	versionHolder.klipCatalogVersion = catalogVersion() + 1;
+};
+
 /** Кеш з TTL; паралельні запити чекають на одне завантаження */
 const cached = <T>(loader: () => Promise<T>) => {
-	let value: { data: T; loadedAt: number } | null = null;
+	let value: { data: T; loadedAt: number; version: number } | null = null;
 	let pending: Promise<T> | null = null;
 	return (): Promise<T> => {
-		if (value && Date.now() - value.loadedAt < CACHE_TTL) return Promise.resolve(value.data);
+		if (value && value.version === catalogVersion() && Date.now() - value.loadedAt < CACHE_TTL) {
+			return Promise.resolve(value.data);
+		}
 		if (!pending) {
+			const version = catalogVersion();
 			pending = loader()
 				.then(data => {
-					value = { data, loadedAt: Date.now() };
+					value = { data, loadedAt: Date.now(), version };
 					return data;
 				})
 				.finally(() => {
@@ -189,13 +201,91 @@ interface IndexedProduct {
 	orderable: boolean;
 	sku: string;
 	searchText: string;
-	attrs: Partial<Record<FilterKey, string[]>>;
+	attrs: Map<number, string[]>; // attribute_id → значення (лише характеристики, що є фільтрами)
+}
+
+interface CategoryAttributeSetting {
+	attributeId: number;
+	showInProduct: boolean;
+	isFilter: boolean;
+	sortOrder: number;
+}
+
+interface AttributeMeta {
+	names: Map<number, string>;
+	groups: Map<number, number>;
+	settings: Map<number, Map<number, CategoryAttributeSetting>>; // category_id → attribute_id → налаштування
 }
 
 interface ProductIndex {
 	list: IndexedProduct[]; // спершу ті, що можна замовити, далі за sort_order і назвою
 	byId: Map<number, IndexedProduct>;
+	meta: AttributeMeta; // в одному кеші з індексом, щоб фільтри й значення завжди збігалися
 }
+
+const loadAttributeMeta = async (): Promise<AttributeMeta> => {
+	await ensureSiteTables();
+	const [attributes, rows] = await Promise.all([
+		prisma.$queryRaw<Array<{ id: number; groupId: number; name: string }>>`
+			SELECT a.attribute_id AS id, a.attribute_group_id AS groupId, ad.name
+			FROM oc_attribute a
+			JOIN oc_attribute_description ad ON ad.attribute_id = a.attribute_id AND ad.language_id = ${LANGUAGE_ID}`,
+		prisma.$queryRaw<Array<{ categoryId: number; attributeId: number; isShown: number; isFilter: number; sortOrder: number }>>`
+			SELECT category_id AS categoryId, attribute_id AS attributeId, show_in_product AS isShown,
+				is_filter AS isFilter, sort_order AS sortOrder
+			FROM klip_category_attribute`,
+	]);
+
+	const settings = new Map<number, Map<number, CategoryAttributeSetting>>();
+	for (const row of rows) {
+		const categoryId = toNumber(row.categoryId);
+		const attributeId = toNumber(row.attributeId);
+		const forCategory = settings.get(categoryId) ?? new Map<number, CategoryAttributeSetting>();
+		forCategory.set(attributeId, {
+			attributeId,
+			showInProduct: Boolean(toNumber(row.isShown)),
+			isFilter: Boolean(toNumber(row.isFilter)),
+			sortOrder: toNumber(row.sortOrder),
+		});
+		settings.set(categoryId, forCategory);
+	}
+
+	return {
+		names: new Map(attributes.map(row => [toNumber(row.id), decodeText(row.name)])),
+		groups: new Map(attributes.map(row => [toNumber(row.id), toNumber(row.groupId)])),
+		settings,
+	};
+};
+
+/** Налаштування категорії або найближчого батька, у якого вони є */
+const effectiveSettings = (node: CategoryNode | null | undefined, meta: AttributeMeta) => {
+	for (let current = node ?? null; current; current = current.parent) {
+		const settings = meta.settings.get(current.id);
+		if (settings?.size) return settings;
+	}
+	return null;
+};
+
+/** attribute_id фільтрів категорії в порядку показу */
+const filterIdsOf = (node: CategoryNode | null | undefined, meta: AttributeMeta): number[] => {
+	const settings = effectiveSettings(node, meta);
+	if (!settings) return DEFAULT_FILTER_IDS;
+	return [...settings.values()]
+		.filter(setting => setting.isFilter)
+		.sort(
+			(a, b) =>
+				a.sortOrder - b.sortOrder ||
+				(meta.names.get(a.attributeId) ?? '').localeCompare(meta.names.get(b.attributeId) ?? '', 'uk')
+		)
+		.map(setting => setting.attributeId);
+};
+
+/** Чи показувати характеристику в картці товару цієї категорії */
+const isAttributeVisible = (attributeId: number, node: CategoryNode | null | undefined, meta: AttributeMeta) => {
+	const setting = effectiveSettings(node, meta)?.get(attributeId);
+	// Нові характеристики, яких ще немає в налаштуваннях, показуємо — крім технічних
+	return setting ? setting.showInProduct : !HIDDEN_ATTRIBUTE_GROUP_IDS.includes(meta.groups.get(attributeId) ?? 0);
+};
 
 // "Audi, BMW" → ["Audi", "BMW"]
 const splitValues = (text: string) =>
@@ -205,7 +295,12 @@ const splitValues = (text: string) =>
 		.filter(Boolean);
 
 const getProductIndex = cached(async (): Promise<ProductIndex> => {
-	const filterAttributeIds = FILTERS.map(filter => filter.attributeId);
+	const meta = await loadAttributeMeta();
+	// Значення потрібні тільки для характеристик, які хоч у якійсь категорії є фільтрами
+	const filterAttributeIds = new Set(DEFAULT_FILTER_IDS);
+	for (const forCategory of meta.settings.values()) {
+		for (const setting of forCategory.values()) if (setting.isFilter) filterAttributeIds.add(setting.attributeId);
+	}
 
 	const [settings, products, links, attributes] = await Promise.all([
 		getShopSettings(),
@@ -223,7 +318,7 @@ const getProductIndex = cached(async (): Promise<ProductIndex> => {
 		prisma.$queryRaw<Array<{ productId: number; attributeId: number; text: string }>>`
 			SELECT product_id AS productId, attribute_id AS attributeId, text
 			FROM oc_product_attribute
-			WHERE language_id = ${LANGUAGE_ID} AND attribute_id IN (${Prisma.join(filterAttributeIds)})`,
+			WHERE language_id = ${LANGUAGE_ID} AND attribute_id IN (${Prisma.join([...filterAttributeIds])})`,
 	]);
 
 	const categoriesByProduct = new Map<number, number[]>();
@@ -238,17 +333,15 @@ const getProductIndex = cached(async (): Promise<ProductIndex> => {
 
 	// У базі одне значення буває записане по-різному ("KIA", "Kia", " Toyota") —
 	// зводимо їх до найчастішого написання
-	const keyByAttribute = new Map(FILTERS.map(filter => [filter.attributeId, filter.key]));
-	const spellings = new Map<string, Map<string, number>>(); // "brand|kia" → {"Kia": 251, "KIA": 40}
-	const rawValues: Array<{ productId: number; key: FilterKey; values: string[] }> = [];
+	const spellings = new Map<string, Map<string, number>>(); // "37|kia" → {"Kia": 251, "KIA": 40}
+	const rawValues: Array<{ productId: number; attributeId: number; values: string[] }> = [];
 
 	for (const row of attributes) {
-		const key = keyByAttribute.get(toNumber(row.attributeId));
-		if (!key) continue;
+		const attributeId = toNumber(row.attributeId);
 		const values = splitValues(row.text);
-		rawValues.push({ productId: toNumber(row.productId), key, values });
+		rawValues.push({ productId: toNumber(row.productId), attributeId, values });
 		for (const value of values) {
-			const id = `${key}|${value.toLowerCase()}`;
+			const id = `${attributeId}|${value.toLowerCase()}`;
 			const variants = spellings.get(id) ?? new Map<string, number>();
 			variants.set(value, (variants.get(value) ?? 0) + 1);
 			spellings.set(id, variants);
@@ -260,11 +353,11 @@ const getProductIndex = cached(async (): Promise<ProductIndex> => {
 		canonical.set(id, [...variants.entries()].sort((a, b) => b[1] - a[1])[0][0]);
 	}
 
-	const attrsByProduct = new Map<number, Partial<Record<FilterKey, string[]>>>();
-	for (const { productId, key, values } of rawValues) {
-		const attrs = attrsByProduct.get(productId) ?? {};
-		const normalized = values.map(value => canonical.get(`${key}|${value.toLowerCase()}`) ?? value);
-		attrs[key] = Array.from(new Set([...(attrs[key] ?? []), ...normalized]));
+	const attrsByProduct = new Map<number, Map<number, string[]>>();
+	for (const { productId, attributeId, values } of rawValues) {
+		const attrs = attrsByProduct.get(productId) ?? new Map<number, string[]>();
+		const normalized = values.map(value => canonical.get(`${attributeId}|${value.toLowerCase()}`) ?? value);
+		attrs.set(attributeId, Array.from(new Set([...(attrs.get(attributeId) ?? []), ...normalized])));
 		attrsByProduct.set(productId, attrs);
 	}
 
@@ -281,7 +374,7 @@ const getProductIndex = cached(async (): Promise<ProductIndex> => {
 					orderable: isOrderable(toNumber(row.quantity), toNumber(row.stockStatusId), settings),
 					sku: row.sku.trim(),
 					searchText: `${name} ${row.sku} ${row.model}`.toLowerCase(),
-					attrs: attrsByProduct.get(id) ?? {},
+					attrs: attrsByProduct.get(id) ?? new Map<number, string[]>(),
 				} satisfies IndexedProduct,
 			};
 		})
@@ -293,7 +386,7 @@ const getProductIndex = cached(async (): Promise<ProductIndex> => {
 		)
 		.map(item => item.product);
 
-	return { list: sorted, byId: new Map(sorted.map(product => [product.id, product])) };
+	return { list: sorted, byId: new Map(sorted.map(product => [product.id, product])), meta };
 });
 
 // ---------- дані товарів для сторінки ----------
@@ -391,11 +484,16 @@ const rewriteShopLinks = (html: string, tree: CategoryTree, index: ProductIndex)
 
 export const getCategories = async (): Promise<Category[]> => (await getCategoryTree()).list;
 
-const matchesFilters = (product: IndexedProduct, filters: ActiveFilters, skip?: FilterKey) =>
-	FILTERS.every(({ key }) => {
-		const selected = filters[key];
-		if (key === skip || !selected?.length) return true;
-		return product.attrs[key]?.some(value => selected.includes(value)) ?? false;
+interface ActiveFilter {
+	attributeId: number;
+	key: string;
+	selected: string[];
+}
+
+const matchesFilters = (product: IndexedProduct, filters: ActiveFilter[], skipAttributeId?: number) =>
+	filters.every(({ attributeId, selected }) => {
+		if (attributeId === skipAttributeId || selected.length === 0) return true;
+		return product.attrs.get(attributeId)?.some(value => selected.includes(value)) ?? false;
 	});
 
 export const getCategoryPage = async (
@@ -417,22 +515,28 @@ export const getCategoryPage = async (
 	walk(node);
 	const inBranch = index.list.filter(product => product.categoryIds.some(id => branch.has(id)));
 
+	// Фільтри з налаштувань категорії; вибрані в URL фільтри, яких тут немає, ігноруємо
+	const active: ActiveFilter[] = filterIdsOf(node, index.meta).map(attributeId => {
+		const key = filterKeyOf(attributeId);
+		return { attributeId, key, selected: filters[key] ?? [] };
+	});
+
 	// Значення кожного фільтра рахуємо з урахуванням інших вибраних фільтрів
-	const facets: Facet[] = FILTERS.map(({ key, name }) => {
+	const facets: Facet[] = active.map(({ attributeId, key, selected }) => {
 		const counts = new Map<string, number>();
 		for (const product of inBranch) {
-			if (!matchesFilters(product, filters, key)) continue;
-			for (const value of product.attrs[key] ?? []) counts.set(value, (counts.get(value) ?? 0) + 1);
+			if (!matchesFilters(product, active, attributeId)) continue;
+			for (const value of product.attrs.get(attributeId) ?? []) counts.set(value, (counts.get(value) ?? 0) + 1);
 		}
 		// Вибрані значення лишаються в списку, навіть якщо інші фільтри дають 0
-		for (const value of filters[key] ?? []) if (!counts.has(value)) counts.set(value, 0);
+		for (const value of selected) if (!counts.has(value)) counts.set(value, 0);
 		const values = [...counts.entries()]
 			.map(([value, count]) => ({ value, count }))
 			.sort((a, b) => a.value.localeCompare(b.value, 'uk'));
-		return { key, name, values };
+		return { key, name: index.meta.names.get(attributeId) ?? key, values };
 	});
 
-	const ids = inBranch.filter(product => matchesFilters(product, filters)).map(product => product.id);
+	const ids = inBranch.filter(product => matchesFilters(product, active)).map(product => product.id);
 
 	return {
 		...(await paginate(ids, page, pageSize)),
@@ -493,7 +597,6 @@ export const getProduct = async (id: number): Promise<ProductDetails | null> => 
 			JOIN oc_attribute_description ad ON ad.attribute_id = pa.attribute_id AND ad.language_id = ${LANGUAGE_ID}
 			LEFT JOIN oc_attribute_group ag ON ag.attribute_group_id = a.attribute_group_id
 			WHERE pa.product_id = ${id} AND pa.language_id = ${LANGUAGE_ID}
-				AND a.attribute_group_id NOT IN (${Prisma.join(HIDDEN_ATTRIBUTE_GROUP_IDS)})
 			ORDER BY ag.sort_order, a.sort_order, ad.name`,
 	]);
 
@@ -503,6 +606,7 @@ export const getProduct = async (id: number): Promise<ProductDetails | null> => 
 	const categoryId = index.byId.get(id)?.categoryIds[0];
 	const category = categoryId ? tree.byId.get(categoryId) : undefined;
 	const summary = toSummary(row, category?.slug ?? 'tovary', settings);
+	const filterIds = new Set(filterIdsOf(category, index.meta));
 
 	const allImages = [summary.image, ...images.map(item => imageUrl(item.image))].filter(
 		(url): url is string => Boolean(url)
@@ -515,14 +619,15 @@ export const getProduct = async (id: number): Promise<ProductDetails | null> => 
 		description: rewriteShopLinks(descriptionToHtml(row.description), tree, index),
 		images: Array.from(new Set(allImages)),
 		attributes: attributes
+			.filter(attribute => isAttributeVisible(toNumber(attribute.attributeId), category, index.meta))
 			.map(attribute => {
+				const attributeId = toNumber(attribute.attributeId);
 				const name = decodeText(attribute.name);
 				const value = decodeText(attribute.text);
-				const filterKey = FILTERS.find(filter => filter.attributeId === toNumber(attribute.attributeId))?.key;
-				// Для атрибутів-фільтрів беремо значення з індексу: вони вже розбиті по комах
-				// і зведені до того ж написання, що й у фільтрах категорії
-				const values = filterKey ? index.byId.get(id)?.attrs[filterKey] : undefined;
-				return filterKey && values?.length ? { name, value, filterKey, values } : { name, value };
+				// Значення фільтрів категорії стають посиланнями. Беремо їх з індексу: вони вже розбиті
+				// по комах і зведені до того ж написання, що й у фільтрах категорії
+				const values = filterIds.has(attributeId) ? index.byId.get(id)?.attrs.get(attributeId) : undefined;
+				return values?.length ? { name, value, filterKey: filterKeyOf(attributeId), values } : { name, value };
 			})
 			.filter(attribute => attribute.value),
 		breadcrumbs: breadcrumbsOf(category),

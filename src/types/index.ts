@@ -46,7 +46,8 @@ export interface FacetValue {
 	count: number;
 }
 
-export type FilterKey = 'brand' | 'model' | 'place' | 'color';
+// brand, model, place, color або f<id характеристики> — див. FILTER_ALIASES у config.ts
+export type FilterKey = string;
 
 export interface Facet {
 	key: FilterKey;
@@ -54,7 +55,7 @@ export interface Facet {
 	values: FacetValue[];
 }
 
-export type ActiveFilters = Partial<Record<FilterKey, string[]>>;
+export type ActiveFilters = Record<FilterKey, string[]>;
 
 export interface ProductsPage {
 	products: ProductSummary[];

@@ -1,0 +1,17 @@
+import { adminApi } from '@/server/adminAuth';
+import { updateOwnAccount } from '@/server/admin/users';
+import type { AdminMe } from '@/types/admin';
+
+// Поточний користувач: GET — дані, PUT — зміна імені, логіна, пароля
+export default adminApi(
+	{
+		GET: async (_req, _res, user): Promise<AdminMe> => ({
+			id: user.id,
+			name: user.name,
+			login: user.login,
+			mustChangePassword: user.mustChangePassword,
+		}),
+		PUT: (req, _res, user) => updateOwnAccount(req.body ?? {}, user),
+	},
+	{ allowBeforePasswordChange: true }
+);
