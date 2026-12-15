@@ -1,9 +1,11 @@
 'use client';
 import { useState } from 'react';
-import { REQUISITES } from '@/config';
+import { useSite } from '@/app/providers/SiteProvider';
 
 // Реквізити ФОП з кнопкою «Копіювати» біля IBAN
 export const Requisites = ({ purpose }: { purpose: string }) => {
+	const { settings } = useSite();
+	const REQUISITES = { recipient: settings.requisitesRecipient, iban: settings.requisitesIban, taxId: settings.requisitesTaxId };
 	const [copied, setCopied] = useState(false);
 
 	const copyIban = async () => {

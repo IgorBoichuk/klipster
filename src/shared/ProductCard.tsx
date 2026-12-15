@@ -1,3 +1,4 @@
+'use client';
 import { useState } from 'react';
 import Image from 'next/image';
 import Link from 'next/link';
@@ -8,7 +9,7 @@ import { cn, formatPrice } from '@/config';
 import type { ProductSummary } from '@/types';
 
 export const ProductCard = ({ product }: { product: ProductSummary }) => {
-	const { id, name, sku, price, image, inStock, stockStatus, url } = product;
+	const { id, name, sku, price, image, inStock, stockStatus, url, imageAlt } = product;
 	const [quantity, setQuantity] = useState(1);
 	const [imageFailed, setImageFailed] = useState(false);
 	const { addToCart } = useCart();
@@ -19,7 +20,7 @@ export const ProductCard = ({ product }: { product: ProductSummary }) => {
 			<Link href={url} className='relative block aspect-square'>
 				<Image
 					src={!image || imageFailed ? Placeholder : image}
-					alt={name}
+					alt={imageAlt || name}
 					fill
 					sizes='(min-width: 2560px) 14vw, (min-width: 1366px) 18vw, (min-width: 768px) 30vw, 50vw'
 					className='object-contain p-2'
@@ -56,7 +57,7 @@ export const ProductTile = ({ product }: { product: ProductSummary }) => (
 		<div className='relative aspect-square'>
 			<Image
 				src={product.image ?? Placeholder}
-				alt={product.name}
+				alt={product.imageAlt || product.name}
 				fill
 				sizes='(min-width: 1024px) 15vw, (min-width: 768px) 20vw, 33vw'
 				className='object-contain p-2'

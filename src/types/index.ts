@@ -22,6 +22,15 @@ export interface ProductSummary {
 	inStock: boolean;
 	stockStatus: string;
 	url: string; // посилання на сторінку товару
+	imageAlt: string; // alt фото: з адмінки або «назва бренд артикул»
+}
+
+// SEO-поля сторінки з адмінки (порожні — сайт підставить свої)
+export interface SeoFields {
+	metaTitle: string;
+	metaDescription: string;
+	h1: string;
+	indexable: boolean; // false — <meta name="robots" content="noindex">
 }
 
 export interface ProductAttribute {
@@ -39,6 +48,7 @@ export interface ProductDetails extends ProductSummary {
 	images: string[]; // усі фото, перше — головне
 	attributes: ProductAttribute[];
 	breadcrumbs: CategoryRef[]; // шлях від розділу до категорії товару
+	seo: SeoFields;
 }
 
 export interface FacetValue {
@@ -62,6 +72,10 @@ export interface ProductsPage {
 	totalCount: number;
 	page: number;
 	pageSize: number;
+}
+
+export interface SearchPage extends ProductsPage {
+	categories: CategoryRef[]; // категорії, назва яких підходить під запит
 }
 
 // ---------- оформлення замовлення ----------
@@ -107,4 +121,6 @@ export interface CategoryPage extends ProductsPage {
 	breadcrumbs: CategoryRef[];
 	children: Category[];
 	facets: Facet[];
+	description: string; // очищений HTML опису категорії
+	seo: SeoFields;
 }

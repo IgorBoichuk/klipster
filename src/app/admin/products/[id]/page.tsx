@@ -26,6 +26,8 @@ const EMPTY: AdminProduct = {
 	metaTitle: '',
 	metaDescription: '',
 	metaH1: '',
+	indexable: true,
+	imageAlt: '',
 	keyword: '',
 	categoryIds: [],
 	mainCategoryId: null,
@@ -207,6 +209,10 @@ const AdminProductEdit = () => {
 							<Field label='Заголовок H1' htmlFor='meta-h1'>
 								<input id='meta-h1' value={form.metaH1} onChange={e => set('metaH1', e.target.value)} className={inputClass} maxLength={255} />
 							</Field>
+							<Field label='Alt фото' hint={`Порожнє — «${[form.name, reference.manufacturers.find(item => item.id === form.manufacturerId)?.name, form.sku].filter(Boolean).join(' ') || 'назва бренд артикул'}»`} htmlFor='image-alt'>
+								<input id='image-alt' value={form.imageAlt} onChange={e => set('imageAlt', e.target.value)} className={inputClass} maxLength={255} />
+							</Field>
+							<Checkbox checked={form.indexable} onChange={value => set('indexable', value)} label='Індексувати пошуковими системами (без галки — noindex і немає в sitemap)' />
 						</div>
 					</Card>
 				</div>

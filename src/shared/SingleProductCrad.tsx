@@ -2,14 +2,11 @@
 import { Fragment, useEffect, useState } from 'react';
 import Image from 'next/image';
 import Link from 'next/link';
-import type { ProductAttribute } from '@/types';
-import useSingleProduct from '@/app/hooks/useSingleProduct';
+import type { ProductAttribute, ProductDetails } from '@/types';
 import { useCart } from '@/app/providers/CartContext';
 import { addViewedProduct } from '@/helpers/viewedProducts';
 import { cn, formatPrice } from '@/config';
 import { QuantityInput } from './QuantityInput';
-import { Loader } from './Loader';
-import { ErrorPage } from './ErrorPage';
 import BreadCrumb from './BreadCrumb';
 import Placeholder from '../../public/images/avatar/avatar2.png';
 
@@ -46,27 +43,16 @@ const Characteristic = ({ attribute, categorySlug }: CharacteristicProps) => {
 	);
 };
 
-export const SingleProductCrad = () => {
+export const SingleProductCrad = ({ product }: { product: ProductDetails }) => {
 	const [quantity, setQuantity] = useState(1);
 	const [activeImage, setActiveImage] = useState(0);
-	const { singleProduct: product, error } = useSingleProduct();
 	const { addToCart } = useCart();
 
 	useEffect(() => {
-		if (product) {
-			addViewedProduct(product);
-			setActiveImage(0);
-			setQuantity(1);
-		}
+		addViewedProduct(product);
+		setActiveImage(0);
+		setQuantity(1);
 	}, [product]);
-
-	if (error) {
-		return <ErrorPage message='Товар не знайдено' />;
-	}
-
-	if (!product) {
-		return <Loader />;
-	}
 
 	const canBuy = product.inStock && product.price > 0;
 	const mainImage = product.images[activeImage] ?? product.image;
@@ -81,7 +67,7 @@ export const SingleProductCrad = () => {
 					<div className='relative aspect-square w-full max-w-[600px] 3xl:max-w-[900px] mx-auto'>
 						<Image
 							src={mainImage ?? Placeholder}
-							alt={product.name}
+							alt={activeImage === 0 ? product.imageAlt : `${product.imageAlt} — фото ${activeImage + 1}`}
 							fill
 							priority
 							sizes='(min-width: 768px) 50vw, 100vw'
@@ -101,7 +87,7 @@ export const SingleProductCrad = () => {
 											index === activeImage ? 'border-cyellow' : 'border-transparent'
 										)}
 									>
-										<Image src={image} alt='' fill sizes='96px' className='object-contain' />
+										<Image src={image} alt={`${product.imageAlt} — фото ${index + 1}`} fill sizes='96px' className='object-contain' />
 									</button>
 								</li>
 							))}
@@ -111,7 +97,7 @@ export const SingleProductCrad = () => {
 
 				{/* Інформація про товар */}
 				<div className='grid grid-cols-1 gap-3 3xl:gap-5 content-start 3xl:text-xl'>
-					<h1 className='text-2xl xl:text-[28px] 3xl:text-[40px] leading-tight font-medium'>{product.name}</h1>
+					<h1 className='text-2xl xl:text-[28px] 3xl:text-[40px] leading-tight font-medium'>{product.seo.h1 || product.name}</h1>
 					<div className='flex flex-wrap justify-between gap-x-4 gap-y-1 text-base xl:text-xl 3xl:text-2xl text-slate-500'>
 						{product.manufacturer && <p>Бренд: {product.manufacturer}</p>}
 						<p>Артикул: {product.sku}</p>

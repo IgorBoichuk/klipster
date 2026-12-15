@@ -10,6 +10,9 @@ import { Spinner } from './ui';
 const NAV = [
 	{ href: '/admin/products', label: 'Товари' },
 	{ href: '/admin/categories', label: 'Категорії' },
+	{ href: '/admin/attributes', label: 'Характеристики' },
+	{ href: '/admin/pages', label: 'Сторінки' },
+	{ href: '/admin/settings', label: 'Налаштування' },
 	{ href: '/admin/users', label: 'Користувачі' },
 ];
 

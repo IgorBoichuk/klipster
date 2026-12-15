@@ -5,8 +5,14 @@ import { Header } from '@/shared/components/Header';
 import { Footer } from '@/shared/components/Footer';
 import { PopupProvider } from './providers/PopupProvider';
 import { CartProvider } from './providers/CartContext';
+import { SiteProvider } from './providers/SiteProvider';
 import { ReviewedGoods } from '@/shared/ReviewedGoods';
 import { SiteFrame } from '@/shared/SiteFrame';
+import { getBaseUrl, getSiteSettings } from '@/server/siteSettings';
+import { getMenu } from '@/server/pages';
+
+// Усі сторінки беруть дані з бази (налаштування, каталог) — рендеримо на кожен запит
+export const dynamic = 'force-dynamic';
 
 const lora = Lora({
 	subsets: ['latin', 'cyrillic'],
@@ -14,27 +20,37 @@ const lora = Lora({
 	display: 'swap',
 });
 
-export const metadata: Metadata = {
-	title: 'Klipster',
-	description: 'Магазин автомобільних кріплень та аксесуарів',
-	icons: { icon: '/favicon.svg' },
-};
+export async function generateMetadata(): Promise<Metadata> {
+	const [settings, baseUrl] = await Promise.all([getSiteSettings(), getBaseUrl()]);
+	return {
+		metadataBase: new URL(baseUrl),
+		title: { default: settings.homeTitle || settings.companyName, template: `%s | ${settings.companyName}` },
+		description: settings.homeDescription,
+		applicationName: settings.companyName,
+		icons: { icon: '/favicon.svg' },
+		openGraph: { siteName: settings.companyName, locale: 'uk_UA', type: 'website' },
+	};
+}
 
-export default function RootLayout({
+export default async function RootLayout({
 	children,
 }: Readonly<{
 	children: React.ReactNode;
 }>) {
+	const [settings, menu] = await Promise.all([getSiteSettings(), getMenu()]);
+
 	return (
 		<html lang='uk' className={lora.variable}>
 			<body className='font-sans flex flex-col min-h-screen'>
-				<CartProvider>
-					<PopupProvider>
-						<SiteFrame header={<Header />} footer={<Footer />} after={<ReviewedGoods title='Ви переглядали' />}>
-							{children}
-						</SiteFrame>
-					</PopupProvider>
-				</CartProvider>
+				<SiteProvider site={{ settings, menu }}>
+					<CartProvider>
+						<PopupProvider>
+							<SiteFrame header={<Header />} footer={<Footer />} after={<ReviewedGoods title='Ви переглядали' />}>
+								{children}
+							</SiteFrame>
+						</PopupProvider>
+					</CartProvider>
+				</SiteProvider>
 			</body>
 		</html>
 	);

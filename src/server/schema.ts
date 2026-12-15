@@ -42,6 +42,48 @@ const TABLES = [
 		KEY user_id (user_id),
 		KEY expires_at (expires_at)
 	) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`,
+
+	// Налаштування сайту (назва, логотип, контакти, реквізити…) — JSON за ключем
+	`CREATE TABLE IF NOT EXISTS klip_setting (
+		name VARCHAR(64) NOT NULL,
+		value MEDIUMTEXT NOT NULL,
+		PRIMARY KEY (name)
+	) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`,
+
+	// Завантажені через адмінку файли (логотип тощо) — у базі, щоб сайт не залежав від диска сервера
+	`CREATE TABLE IF NOT EXISTS klip_upload (
+		upload_id INT NOT NULL AUTO_INCREMENT,
+		name VARCHAR(150) NOT NULL,
+		mime VARCHAR(100) NOT NULL,
+		size INT NOT NULL,
+		data MEDIUMBLOB NOT NULL,
+		created_at DATETIME NOT NULL,
+		PRIMARY KEY (upload_id)
+	) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`,
+
+	// Текстові сторінки сайту: «Контакти», «Оплата і доставка» та будь-які нові
+	`CREATE TABLE IF NOT EXISTS klip_page (
+		page_id INT NOT NULL AUTO_INCREMENT,
+		slug VARCHAR(100) NOT NULL,
+		title VARCHAR(255) NOT NULL,
+		content MEDIUMTEXT NOT NULL,
+		meta_title VARCHAR(255) NOT NULL DEFAULT '',
+		meta_description VARCHAR(500) NOT NULL DEFAULT '',
+		status TINYINT(1) NOT NULL DEFAULT 1,
+		show_in_menu TINYINT(1) NOT NULL DEFAULT 0,
+		sort_order INT NOT NULL DEFAULT 0,
+		created_at DATETIME NOT NULL,
+		updated_at DATETIME NOT NULL,
+		PRIMARY KEY (page_id),
+		UNIQUE KEY slug (slug)
+	) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`,
+
+	// SEO-поля товару, яких немає в OpenCart (alt головного фото)
+	`CREATE TABLE IF NOT EXISTS klip_product_seo (
+		product_id INT NOT NULL,
+		image_alt VARCHAR(255) NOT NULL DEFAULT '',
+		PRIMARY KEY (product_id)
+	) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`,
 ];
 
 let ready: Promise<void> | null = null;

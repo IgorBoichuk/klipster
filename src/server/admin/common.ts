@@ -4,6 +4,8 @@ import { AdminError } from '../adminAuth';
 
 export const LANGUAGE_ID = 1;
 export const STORE_ID = 0;
+// Група «Default»: сюди потрапляють нові характеристики, створені у формі товару
+export const DEFAULT_ATTRIBUTE_GROUP_ID = 11;
 
 export type Tx = Prisma.TransactionClient;
 
