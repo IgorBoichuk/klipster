@@ -75,7 +75,8 @@ export const CartProvider = ({ children }: { children: ReactNode }) => {
 	}, []);
 
 	const totalPrice = useMemo(
-		() => partsInCart.reduce((sum, part) => sum + part.price * part.quantity, 0),
+		// Округлення до копійок: 9.1 × 3 у JavaScript дає 27.299999999999997
+		() => Math.round(partsInCart.reduce((sum, part) => sum + part.price * part.quantity, 0) * 100) / 100,
 		[partsInCart]
 	);
 

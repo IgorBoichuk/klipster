@@ -29,6 +29,10 @@ export const telegramLink = (value: string) => {
 export const cn = (...classes: Array<string | false | null | undefined>) => classes.filter(Boolean).join(' ');
 
 // 1250 → "1 250 грн"; товари з нульовою ціною в базі показуємо як «ціну уточнюйте»
+/** Сума з копійками: 27.299999999999997 → «27,30» */
+export const formatMoney = (value: number) =>
+	(Math.round(value * 100) / 100).toLocaleString('uk-UA', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+
 export const formatPrice = (price: number) =>
 	price > 0 ? `${price.toLocaleString('uk-UA', { maximumFractionDigits: 2 })} грн` : 'Ціну уточнюйте';
 

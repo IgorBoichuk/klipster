@@ -9,7 +9,7 @@ import { usePopup } from '@/app/hooks/usePopup';
 import { SectionTitle } from './SectionTitle';
 import { QuantityInput } from './QuantityInput';
 import { useCart } from '@/app/providers/CartContext';
-import { formatPrice } from '@/config';
+import { formatMoney, formatPrice } from '@/config';
 import { useSite } from '@/app/providers/SiteProvider';
 
 export const ShoppingCart = () => {
@@ -68,7 +68,7 @@ export const ShoppingCart = () => {
 												onChange={quantity => updateQuantity(part.id, quantity)}
 												custom='w-20 h-8 3xl:w-32 3xl:h-11 3xl:text-xl'
 											/>
-											<span className='text-xs 3xl:text-lg'>Сума {part.quantity * part.price} грн.</span>
+											<span className='text-xs 3xl:text-lg'>Сума {formatMoney(part.quantity * part.price)} грн.</span>
 											<button
 												type='button'
 												onClick={() => removeFromCart(part.id)}

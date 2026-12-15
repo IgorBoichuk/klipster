@@ -11,20 +11,17 @@ import { CityAutocomplete } from '@/shared/checkout/CityAutocomplete';
 import { DepartmentPicker } from '@/shared/checkout/DepartmentPicker';
 import { cn, formatPrice } from '@/config';
 import { useSite } from '@/app/providers/SiteProvider';
-import type { DeliveryMethod, NpCity, NpDepartment } from '@/types';
+import type { CarrierChoice, DeliveryMethod, NpCity, NpDepartment } from '@/types';
 
 const CONTACT_KEY = 'checkout-contact';
 
-const inputClass =
-	'w-full rounded-lg border border-slate-300 px-3 py-2 3xl:py-3 focus:outline-none focus:ring-2 focus:ring-amber-400 bg-cwhite';
+const inputClass = 'w-full rounded-lg border border-slate-300 px-3 py-2 3xl:py-3 focus:outline-none focus:ring-2 focus:ring-amber-400 bg-cwhite';
 const labelClass = 'block mb-1 text-sm 3xl:text-lg font-medium';
 
 const Section = ({ number, title, children }: { number: number; title: string; children: React.ReactNode }) => (
 	<fieldset className='rounded-xl border p-4 3xl:p-8 grid gap-4 3xl:gap-6'>
 		<legend className='px-2 text-lg 3xl:text-2xl font-semibold'>
-			<span className='inline-flex items-center justify-center w-7 h-7 3xl:w-10 3xl:h-10 mr-2 rounded-full bg-cyellow text-cblack'>
-				{number}
-			</span>
+			<span className='inline-flex items-center justify-center w-7 h-7 3xl:w-10 3xl:h-10 mr-2 rounded-full bg-cyellow text-cblack'>{number}</span>
 			{title}
 		</legend>
 		{children}
@@ -42,7 +39,12 @@ const Checkout = () => {
 	const [lastname, setLastname] = useState('');
 	const [telephone, setTelephone] = useState('+380');
 	const [email, setEmail] = useState('');
+	// Якщо сторінку відкрито з макетом, завантаженим до появи вибору служб, — лише Нова Пошта, як раніше
+	const shipping = useSite().shipping ?? { novaposhta: true, ukrposhta: false };
+	const [carrier, setCarrier] = useState<CarrierChoice>(shipping.novaposhta ? 'novaposhta' : 'ukrposhta');
 	const [delivery, setDelivery] = useState<DeliveryMethod>('department');
+	const [upCity, setUpCity] = useState('');
+	const [upPostcode, setUpPostcode] = useState('');
 	const [city, setCity] = useState<NpCity | null>(null);
 	const [department, setDepartment] = useState<NpDepartment | null>(null);
 	const [address, setAddress] = useState('');
@@ -73,8 +75,13 @@ const Checkout = () => {
 		event.preventDefault();
 		setError(null);
 
-		if (!city) return setError('Оберіть місто зі списку');
-		if (delivery === 'department' && !department) return setError('Оберіть відділення Нової Пошти');
+		if (carrier === 'novaposhta') {
+			if (!city) return setError('Оберіть місто зі списку');
+			if (delivery === 'department' && !department) return setError('Оберіть відділення Нової Пошти');
+		} else {
+			if (upCity.trim().length < 2) return setError('Вкажіть населений пункт');
+			if (!/^\d{5}$/.test(upPostcode.trim())) return setError('Вкажіть індекс відділення Укрпошти — 5 цифр');
+		}
 
 		setIsSubmitting(true);
 		try {
@@ -83,19 +90,30 @@ const Checkout = () => {
 				lastname,
 				telephone,
 				email,
+				carrier,
 				delivery,
-				cityRef: city.ref,
+				cityRef: city?.ref ?? '',
 				departmentRef: department?.ref,
+				upCity,
+				upPostcode,
 				address,
 				comment,
 				website,
-				items: partsInCart.map(item => ({ id: item.id, quantity: item.quantity })),
+				items: partsInCart.map(item => ({
+					id: item.id,
+					quantity: item.quantity,
+				})),
 			});
 
 			localStorage.setItem(CONTACT_KEY, JSON.stringify({ firstname, lastname, telephone, email }));
 			saveLastOrder({
 				...result,
-				delivery: delivery === 'department' ? `${city.name}, ${department?.name}` : `${city.name}, ${address}`,
+				delivery:
+					carrier === 'ukrposhta'
+						? `Укрпошта: ${upCity.trim()}, відділення ${upPostcode.trim()}`
+						: delivery === 'department'
+							? `Нова Пошта: ${city?.name}, ${department?.name}`
+							: `Нова Пошта: ${city?.name}, ${address}`,
 			});
 			clearCart();
 			router.push('/checkout/success');
@@ -138,87 +156,216 @@ const Checkout = () => {
 								<label htmlFor='lastname' className={labelClass}>
 									Прізвище *
 								</label>
-								<input id='lastname' required maxLength={32} autoComplete='family-name' value={lastname} onChange={e => setLastname(e.target.value)} className={inputClass} />
+								<input
+									id='lastname'
+									required
+									maxLength={32}
+									autoComplete='family-name'
+									value={lastname}
+									onChange={e => setLastname(e.target.value)}
+									className={inputClass}
+								/>
 							</div>
 							<div>
 								<label htmlFor='firstname' className={labelClass}>
 									Ім&apos;я *
 								</label>
-								<input id='firstname' required maxLength={32} autoComplete='given-name' value={firstname} onChange={e => setFirstname(e.target.value)} className={inputClass} />
+								<input
+									id='firstname'
+									required
+									maxLength={32}
+									autoComplete='given-name'
+									value={firstname}
+									onChange={e => setFirstname(e.target.value)}
+									className={inputClass}
+								/>
 							</div>
 							<div>
 								<label htmlFor='telephone' className={labelClass}>
 									Телефон *
 								</label>
-								<input id='telephone' type='tel' required maxLength={19} autoComplete='tel' placeholder='+380XXXXXXXXX' value={telephone} onChange={e => setTelephone(e.target.value)} className={inputClass} />
+								<input
+									id='telephone'
+									type='tel'
+									required
+									maxLength={19}
+									autoComplete='tel'
+									placeholder='+380XXXXXXXXX'
+									value={telephone}
+									onChange={e => setTelephone(e.target.value)}
+									className={inputClass}
+								/>
 							</div>
 							<div>
 								<label htmlFor='email' className={labelClass}>
 									Email <span className='font-normal text-slate-500'>(необов&apos;язково)</span>
 								</label>
-								<input id='email' type='email' maxLength={96} autoComplete='email' value={email} onChange={e => setEmail(e.target.value)} className={inputClass} />
+								<input
+									id='email'
+									type='email'
+									maxLength={96}
+									autoComplete='email'
+									value={email}
+									onChange={e => setEmail(e.target.value)}
+									className={inputClass}
+								/>
 							</div>
 						</div>
 						<p className='text-sm 3xl:text-lg text-slate-500'>Прізвище та ім&apos;я — як у паспорті: вони потрібні для отримання посилки.</p>
 					</Section>
 
-					<Section number={2} title='Доставка Новою Поштою'>
-						<div className='flex flex-wrap gap-4'>
-							{(
-								[
-									['department', 'У відділення або поштомат'],
-									['courier', "Кур'єром на адресу"],
-								] as const
-							).map(([method, label]) => (
-								<label
-									key={method}
-									className={cn(
-										'flex items-center gap-2 rounded-lg border px-4 py-2 cursor-pointer',
-										delivery === method && 'border-amber-400 bg-amber-50'
-									)}
-								>
-									<input type='radio' name='delivery' value={method} checked={delivery === method} onChange={() => setDelivery(method)} className='accent-amber-500' />
-									{label}
-								</label>
-							))}
-						</div>
-
-						<div>
-							<label htmlFor='city' className={labelClass}>
-								Місто *
-							</label>
-							<CityAutocomplete
-								value={city}
-								onChange={selected => {
-									setCity(selected);
-									setDepartment(null);
-								}}
-								inputClassName={inputClass}
-							/>
-						</div>
-
-						{city && delivery === 'department' && (
-							<div>
-								<label htmlFor='department' className={labelClass}>
-									Відділення *
-								</label>
-								<DepartmentPicker cityRef={city.ref} value={department} onChange={setDepartment} inputClassName={inputClass} />
+					<Section number={2} title='Доставка'>
+						{shipping.novaposhta && shipping.ukrposhta && (
+							<div className='grid sm:grid-cols-2 gap-3' role='radiogroup' aria-label='Служба доставки'>
+								{(
+									[
+										['novaposhta', 'Нова Пошта', "Відділення, поштомат або кур'єр"],
+										['ukrposhta', 'Укрпошта', 'У відділення Укрпошти за індексом'],
+									] as const
+								).map(([value, label, hint]) => (
+									<label
+										key={value}
+										className={cn(
+											'flex items-start gap-3 rounded-lg border px-4 py-3 cursor-pointer',
+											carrier === value && 'border-amber-400 bg-amber-50'
+										)}
+									>
+										<input
+											type='radio'
+											name='carrier'
+											value={value}
+											checked={carrier === value}
+											onChange={() => setCarrier(value)}
+											className='mt-1 accent-amber-500'
+										/>
+										<span>
+											<span className='font-medium'>{label}</span>
+											<span className='block text-sm 3xl:text-lg text-slate-600'>{hint}</span>
+										</span>
+									</label>
+								))}
 							</div>
 						)}
 
-						{city && delivery === 'courier' && (
-							<div>
-								<label htmlFor='address' className={labelClass}>
-									Адреса *
-								</label>
-								<input id='address' required maxLength={128} autoComplete='street-address' placeholder='Вулиця, будинок, квартира' value={address} onChange={e => setAddress(e.target.value)} className={inputClass} />
-							</div>
-						)}
+						{carrier === 'ukrposhta' ? (
+							<>
+								<div className='grid sm:grid-cols-2 gap-4'>
+									<div>
+										<label htmlFor='up-city' className={labelClass}>
+											Населений пункт *
+										</label>
+										<input
+											id='up-city'
+											required
+											maxLength={100}
+											autoComplete='address-level2'
+											value={upCity}
+											onChange={e => setUpCity(e.target.value)}
+											className={inputClass}
+											placeholder='Напр.: Житомир'
+										/>
+									</div>
+									<div>
+										<label htmlFor='up-postcode' className={labelClass}>
+											Індекс відділення *
+										</label>
+										<input
+											id='up-postcode'
+											required
+											inputMode='numeric'
+											maxLength={5}
+											autoComplete='postal-code'
+											value={upPostcode}
+											onChange={e => setUpPostcode(e.target.value.replace(/\D/g, '').slice(0, 5))}
+											className={inputClass}
+											placeholder='10001'
+										/>
+									</div>
+								</div>
+								<p className='text-sm 3xl:text-lg text-slate-500'>
+									Індекс свого відділення можна знайти на{' '}
+									<a href='https://offices.ukrposhta.ua/' target='_blank' rel='noopener noreferrer' className='underline'>
+										offices.ukrposhta.ua
+									</a>
+									. Доставка — за тарифами Укрпошти, оплачується при отриманні. Безкоштовно від {formatPrice(freeShippingFrom)}.
+								</p>
+							</>
+						) : (
+							<>
+								<div className='flex flex-wrap gap-4'>
+									{(
+										[
+											['department', 'У відділення або поштомат'],
+											['courier', "Кур'єром на адресу"],
+										] as const
+									).map(([method, label]) => (
+										<label
+											key={method}
+											className={cn(
+												'flex items-center gap-2 rounded-lg border px-4 py-2 cursor-pointer',
+												delivery === method && 'border-amber-400 bg-amber-50'
+											)}
+										>
+											<input
+												type='radio'
+												name='delivery'
+												value={method}
+												checked={delivery === method}
+												onChange={() => setDelivery(method)}
+												className='accent-amber-500'
+											/>
+											{label}
+										</label>
+									))}
+								</div>
 
-						<p className='text-sm 3xl:text-lg text-slate-500'>
-							Доставка — за тарифами Нової Пошти, оплачується при отриманні. Безкоштовно від {formatPrice(freeShippingFrom)}.
-							Відправляємо в будні; замовлення, оплачені до 10:00, — того ж дня.
-						</p>
+								<div>
+									<label htmlFor='city' className={labelClass}>
+										Місто *
+									</label>
+									<CityAutocomplete
+										value={city}
+										onChange={selected => {
+											setCity(selected);
+											setDepartment(null);
+										}}
+										inputClassName={inputClass}
+									/>
+								</div>
+
+								{city && delivery === 'department' && (
+									<div>
+										<label htmlFor='department' className={labelClass}>
+											Відділення *
+										</label>
+										<DepartmentPicker cityRef={city.ref} value={department} onChange={setDepartment} inputClassName={inputClass} />
+									</div>
+								)}
+
+								{city && delivery === 'courier' && (
+									<div>
+										<label htmlFor='address' className={labelClass}>
+											Адреса *
+										</label>
+										<input
+											id='address'
+											required
+											maxLength={128}
+											autoComplete='street-address'
+											placeholder='Вулиця, будинок, квартира'
+											value={address}
+											onChange={e => setAddress(e.target.value)}
+											className={inputClass}
+										/>
+									</div>
+								)}
+
+								<p className='text-sm 3xl:text-lg text-slate-500'>
+									Доставка — за тарифами Нової Пошти, оплачується при отриманні. Безкоштовно від {formatPrice(freeShippingFrom)}.
+								</p>
+							</>
+						)}
+						<p className='text-sm 3xl:text-lg text-slate-500'>Відправляємо в будні; замовлення, оплачені до 10:00, — того ж дня.</p>
 					</Section>
 
 					<Section number={3} title='Оплата'>
@@ -227,8 +374,7 @@ const Checkout = () => {
 							<span>
 								<span className='font-medium'>Переказ на рахунок ФОП</span>
 								<span className='block text-sm 3xl:text-lg text-slate-600'>
-									Реквізити й номер замовлення для призначення платежу покажемо після оформлення. Відправляємо після повної
-									оплати.
+									Реквізити й номер замовлення для призначення платежу покажемо після оформлення. Відправляємо після повної оплати.
 								</span>
 							</span>
 						</label>
