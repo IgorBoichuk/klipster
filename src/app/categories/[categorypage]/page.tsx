@@ -1,91 +1,100 @@
-'use client';
-import { useMemo, useState } from 'react';
-import { useParams, usePathname, useRouter, useSearchParams } from 'next/navigation';
-import { useRequest } from '@/app/hooks/useRequest';
-import { fetchCategoryPage } from '@/helpers/api';
-import { Articles } from '@/shared/Articles';
+import { cache } from 'react';
+import type { Metadata } from 'next';
+import { notFound } from 'next/navigation';
+import { getCategoryPage, MAX_PAGE_SIZE } from '@/server/catalog';
+import { getBaseUrl } from '@/server/siteSettings';
+import { breadcrumbJsonLd, categoryPath, plainText } from '@/server/seo';
 import { AllCategories } from '@/shared/AllCategories';
 import BreadCrumb from '@/shared/BreadCrumb';
 import { SectionTitle } from '@/shared/SectionTitle';
-import { ErrorPage } from '@/shared/ErrorPage';
-import { FiltersForCategory } from '@/shared/FiltersForCategory';
-import { Pagination } from '@/shared/Pagination';
-import { Loader } from '@/shared/Loader';
-import { cn, DEFAULT_PAGE_SIZE, isFilterParam, safeDecode } from '@/config';
-import type { ActiveFilters, FilterKey } from '@/types';
+import { JsonLd } from '@/shared/JsonLd';
+import { DEFAULT_PAGE_SIZE, isFilterParam, safeDecode } from '@/config';
+import type { ActiveFilters } from '@/types';
+import { CategoryView } from './CategoryView';
 
-const toPositiveInt = (value: string | null | undefined, fallback: number) => {
-	const number = Number(value);
-	return Number.isInteger(number) && number > 0 ? number : fallback;
+type SearchParams = Record<string, string | string[] | undefined>;
+
+interface PageProps {
+	params: Promise<{ categorypage: string }>;
+	searchParams: Promise<SearchParams>;
+}
+
+const positiveInt = (value: string | string[] | undefined, fallback: number, max: number) => {
+	const number = Number(Array.isArray(value) ? value[0] : value);
+	return Number.isInteger(number) && number > 0 ? Math.min(number, max) : fallback;
 };
 
-const Categorypage = () => {
-	const params = useParams<{ categorypage: string }>();
-	const slug = safeDecode(params?.categorypage ?? '');
-	const pathname = usePathname();
-	const searchParams = useSearchParams();
-	const router = useRouter();
-	const [showFilters, setShowFilters] = useState(false); // на мобільних фільтри згорнуті
-
-	// URL — єдине джерело правди: сторінку з фільтрами можна оновити або надіслати посиланням
-	const page = toPositiveInt(searchParams?.get('page'), 1);
-	const pageSize = toPositiveInt(searchParams?.get('pageSize'), DEFAULT_PAGE_SIZE);
-	const filtersKey = searchParams?.toString() ?? '';
-	const filters = useMemo<ActiveFilters>(() => {
-		// Фільтри категорії задаються в адмінці, тому беремо всі параметри-фільтри з URL
-		const result: ActiveFilters = {};
-		for (const key of new Set(searchParams?.keys() ?? [])) {
-			if (isFilterParam(key)) result[key] = searchParams?.getAll(key) ?? [];
-		}
-		return result;
-		// eslint-disable-next-line react-hooks/exhaustive-deps
-	}, [filtersKey]);
-
-	const { data, isLoading, error } = useRequest(
-		signal => fetchCategoryPage(slug, page, pageSize, filters, signal),
-		[slug, page, pageSize, filters]
-	);
-
-	const navigate = (update: (params: URLSearchParams) => void) => {
-		const next = new URLSearchParams(searchParams?.toString());
-		update(next);
-		const query = next.toString();
-		router.push(query ? `${pathname}?${query}` : (pathname ?? '/'), { scroll: false });
-	};
-
-	const toggleFilter = (key: FilterKey, value: string) =>
-		navigate(next => {
-			const current = next.getAll(key);
-			next.delete(key);
-			const updated = current.includes(value) ? current.filter(item => item !== value) : [...current, value];
-			updated.forEach(item => next.append(key, item));
-			if (key === 'brand') next.delete('model'); // моделі залежать від марки
-			next.delete('page'); // нові фільтри — з першої сторінки
-		});
-
-	const resetFilters = () =>
-		navigate(next => {
-			[...new Set(next.keys())].filter(isFilterParam).forEach(key => next.delete(key));
-			next.delete('page');
-		});
-
-	const changePage = (newPage: number) => {
-		navigate(next => next.set('page', String(newPage)));
-		window.scrollTo({ top: 0, behavior: 'smooth' });
-	};
-
-	if (!data) {
-		return isLoading ? <Loader /> : <ErrorPage message={error ?? 'Категорію не знайдено'} />;
+const parseQuery = (query: SearchParams) => {
+	const filters: ActiveFilters = {};
+	for (const [key, value] of Object.entries(query)) {
+		if (!isFilterParam(key) || value === undefined) continue;
+		filters[key] = (Array.isArray(value) ? value : [value]).filter(Boolean).slice(0, 50);
 	}
+	return {
+		page: positiveInt(query.page, 1, 10_000),
+		pageSize: positiveInt(query.pageSize, DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE),
+		filters,
+		// Фільтри й нестандартний розмір сторінки — варіації основної сторінки, їх не індексуємо
+		isVariant: Object.values(filters).some(values => values.length > 0) || query.pageSize !== undefined,
+	};
+};
 
-	const hasFilters = Object.values(filters).some(values => values.length > 0);
-	const facets = data.facets.filter(facet => facet.values.length > 0);
-	const maxPages = Math.ceil(data.totalCount / data.pageSize);
+// generateMetadata і сторінка викликають це з тими самими аргументами — запит до каталогу один
+const loadCategory = cache((slug: string, page: number, pageSize: number, filtersJson: string) =>
+	getCategoryPage(slug, page, pageSize, JSON.parse(filtersJson) as ActiveFilters)
+);
+
+const load = async ({ params, searchParams }: PageProps) => {
+	const slug = safeDecode((await params).categorypage);
+	const query = parseQuery(await searchParams);
+	const data = await loadCategory(slug, query.page, query.pageSize, JSON.stringify(query.filters));
+	return { slug, query, data };
+};
+
+export async function generateMetadata(props: PageProps): Promise<Metadata> {
+	const { query, data } = await load(props);
+	if (!data) return {};
+	const baseUrl = await getBaseUrl();
+	const path = categoryPath(data.category.slug);
+	const canonical = query.page > 1 && !query.isVariant ? `${path}?page=${query.page}` : path;
+	const pageSuffix = query.page > 1 ? ` — сторінка ${query.page}` : '';
+	// Meta title з адмінки — як є; інакше назва + « | компанія» із шаблону layout
+	const title = data.seo.metaTitle
+		? { absolute: data.seo.metaTitle + pageSuffix }
+		: (data.seo.h1 || data.category.name) + pageSuffix;
+	const ogTitle = typeof title === 'string' ? title : title.absolute;
+	const description =
+		data.seo.metaDescription ||
+		plainText(data.description) ||
+		`${data.category.name}: ${data.totalCount} товарів у каталозі. Підбір за маркою та моделлю авто.`;
+	const indexable = data.seo.indexable && !query.isVariant;
+
+	return {
+		title,
+		description,
+		alternates: { canonical },
+		robots: indexable ? undefined : { index: false, follow: true },
+		openGraph: {
+			type: 'website',
+			title: ogTitle,
+			description,
+			url: `${baseUrl}${canonical}`,
+			images: data.products.find(product => product.image)?.image ?? undefined,
+		},
+	};
+}
+
+export default async function CategoryPageRoute(props: PageProps) {
+	const { query, data } = await load(props);
+	if (!data) notFound();
+	const baseUrl = await getBaseUrl();
+	const showDescription = query.page === 1 && !query.isVariant && data.description.trim().length > 0;
 
 	return (
 		<div>
+			<JsonLd data={breadcrumbJsonLd(baseUrl, data.breadcrumbs)} />
 			<BreadCrumb items={data.breadcrumbs} />
-			<SectionTitle title={data.category.name} />
+			<SectionTitle as='h1' title={data.seo.h1 || data.category.name} />
 
 			{data.children.length > 0 && (
 				<div className='pb-8 3xl:pb-12'>
@@ -93,53 +102,14 @@ const Categorypage = () => {
 				</div>
 			)}
 
-			<div className='grid grid-cols-1 md:grid-cols-10 lg:grid-cols-12 gap-4 3xl:gap-8'>
-				<aside className='md:col-span-3 lg:col-span-2'>
-					<button
-						type='button'
-						onClick={() => setShowFilters(prev => !prev)}
-						aria-expanded={showFilters}
-						className='md:hidden w-full rounded-xl border px-4 py-2 mb-2 text-left font-medium'
-					>
-						Фільтри {hasFilters && '•'} {showFilters ? '▲' : '▼'}
-					</button>
-					<div className={cn('grid gap-4 content-start', !showFilters && 'hidden md:grid')}>
-						{hasFilters && (
-							<button type='button' onClick={resetFilters} className='text-left text-sm 3xl:text-lg text-amber-600 underline'>
-								Скинути всі фільтри
-							</button>
-						)}
-						{facets.map(facet => (
-							<FiltersForCategory
-								key={facet.key}
-								facet={facet}
-								selected={filters[facet.key] ?? []}
-								onToggle={value => toggleFilter(facet.key, value)}
-								hint={
-									facet.key === 'model' && !filters.brand?.length && !filters.model?.length
-										? 'Спершу оберіть марку автомобіля'
-										: undefined
-								}
-							/>
-						))}
-					</div>
-				</aside>
+			<CategoryView data={data} filters={query.filters} />
 
-				<div className={cn('md:col-span-7 lg:col-span-10 transition-opacity', isLoading && 'opacity-50')}>
-					<p className='pb-4 text-sm 3xl:text-xl text-slate-500'>Знайдено товарів: {data.totalCount}</p>
-					{error && <p className='pb-4 text-red-600'>{error}</p>}
-					{data.products.length > 0 ? (
-						<Articles products={data.products} />
-					) : (
-						<p className='py-10 3xl:text-xl'>
-							{hasFilters ? 'За вибраними фільтрами товарів немає.' : 'У цій категорії поки немає товарів.'}
-						</p>
-					)}
-					<Pagination page={data.page} maxPages={maxPages} onPageChange={changePage} />
-				</div>
-			</div>
+			{showDescription && (
+				<div
+					className='product-description pt-10 3xl:pt-16 3xl:text-xl'
+					dangerouslySetInnerHTML={{ __html: data.description }}
+				/>
+			)}
 		</div>
 	);
-};
-
-export default Categorypage;
+}

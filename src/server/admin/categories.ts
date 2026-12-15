@@ -6,7 +6,7 @@ import { Prisma } from '@prisma/client';
 import prisma from '../../../prisma/lib/prisma';
 import { AdminError } from '../adminAuth';
 import { decodeEntities, decodeText } from '../html';
-import { HIDDEN_ATTRIBUTE_GROUP_IDS, invalidateCatalog } from '../catalog';
+import { invalidateCatalog } from '../catalog';
 import { ensureSiteTables } from '../schema';
 import { FILTER_ALIASES } from '@/config';
 import {
@@ -126,9 +126,10 @@ export const getCategoryForm = async (id: number): Promise<AdminCategoryForm> =>
 			metaTitle: string | null;
 			metaDescription: string | null;
 			metaH1: string | null;
+			noindex: number;
 		}>
 	>`
-		SELECT c.parent_id AS parentId, c.status, c.sort_order AS sortOrder, c.image,
+		SELECT c.parent_id AS parentId, c.status, c.noindex, c.sort_order AS sortOrder, c.image,
 			cd.name, cd.description, cd.meta_title AS metaTitle, cd.meta_description AS metaDescription, cd.meta_h1 AS metaH1
 		FROM oc_category c
 		LEFT JOIN oc_category_description cd ON cd.category_id = c.category_id AND cd.language_id = ${LANGUAGE_ID}
@@ -147,6 +148,7 @@ export const getCategoryForm = async (id: number): Promise<AdminCategoryForm> =>
 		metaTitle: decodeText(row.metaTitle ?? ''),
 		metaDescription: decodeText(row.metaDescription ?? ''),
 		metaH1: decodeText(row.metaH1 ?? ''),
+		indexable: toNumber(row.noindex) !== 0,
 		keyword: await getKeyword(`category_id=${id}`),
 	};
 };
@@ -161,6 +163,7 @@ const parseCategoryForm = (body: Record<string, unknown>) => ({
 	metaTitle: str(body.metaTitle, 255, 'Meta title'),
 	metaDescription: str(body.metaDescription, 255, 'Meta description'),
 	metaH1: str(body.metaH1, 255, 'H1'),
+	indexable: body.indexable === undefined ? true : bool(body.indexable),
 	keyword: str(body.keyword, 200, 'SEO-адреса').toLowerCase(),
 });
 
@@ -201,13 +204,13 @@ export const saveCategory = async (id: number | null, body: Record<string, unkno
 		if (categoryId) {
 			const updated = await tx.$executeRaw`
 				UPDATE oc_category SET parent_id = ${form.parentId}, status = ${form.status ? 1 : 0},
-					sort_order = ${form.sortOrder}, image = ${form.image}, date_modified = NOW()
+					sort_order = ${form.sortOrder}, image = ${form.image}, noindex = ${form.indexable ? 1 : 0}, date_modified = NOW()
 				WHERE category_id = ${categoryId}`;
 			if (!updated) throw new AdminError('Категорію не знайдено', 404);
 		} else {
 			await tx.$executeRaw`
 				INSERT INTO oc_category SET image = ${form.image}, parent_id = ${form.parentId}, top = 0, \`column\` = 1,
-					sort_order = ${form.sortOrder}, status = ${form.status ? 1 : 0}, page_group_links = '', noindex = 1,
+					sort_order = ${form.sortOrder}, status = ${form.status ? 1 : 0}, page_group_links = '', noindex = ${form.indexable ? 1 : 0},
 					date_added = NOW(), date_modified = NOW()`;
 			categoryId = await lastInsertId(tx);
 			await tx.$executeRaw`INSERT IGNORE INTO oc_category_to_store (category_id, store_id) VALUES (${categoryId}, ${STORE_ID})`;
@@ -299,10 +302,12 @@ export const getCategoryAttributes = async (categoryId: number): Promise<AdminCa
 		prisma.$queryRaw<Array<{ total: bigint }>>`
 			SELECT COUNT(DISTINCT product_id) AS total FROM oc_product_to_category
 			WHERE category_id IN (${Prisma.join(branch)})`,
-		prisma.$queryRaw<Array<{ id: number; name: string; groupId: number; groupName: string | null; sortOrder: number }>>`
-			SELECT a.attribute_id AS id, ad.name, a.attribute_group_id AS groupId, agd.name AS groupName, a.sort_order AS sortOrder
+		prisma.$queryRaw<Array<{ id: number; name: string; groupId: number; groupName: string | null; sortOrder: number; shown: number }>>`
+			SELECT a.attribute_id AS id, ad.name, a.attribute_group_id AS groupId, agd.name AS groupName, a.sort_order AS sortOrder,
+				IFNULL(ag.show_on_site, 1) AS shown
 			FROM oc_attribute a
 			JOIN oc_attribute_description ad ON ad.attribute_id = a.attribute_id AND ad.language_id = ${LANGUAGE_ID}
+			LEFT JOIN oc_attribute_group ag ON ag.attribute_group_id = a.attribute_group_id
 			LEFT JOIN oc_attribute_group_description agd ON agd.attribute_group_id = a.attribute_group_id
 				AND agd.language_id = ${LANGUAGE_ID}`,
 	]);
@@ -316,7 +321,7 @@ export const getCategoryAttributes = async (categoryId: number): Promise<AdminCa
 		const attribute = attributeById.get(attributeId)!;
 		const stat = statsById.get(attributeId);
 		const setting = settings.get(attributeId);
-		const hidden = HIDDEN_ATTRIBUTE_GROUP_IDS.includes(toNumber(attribute.groupId));
+		const hidden = !toNumber(attribute.shown);
 		return {
 			attributeId,
 			name: decodeText(attribute.name),

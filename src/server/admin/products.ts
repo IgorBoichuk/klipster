@@ -7,8 +7,10 @@ import prisma from '../../../prisma/lib/prisma';
 import { AdminError } from '../adminAuth';
 import { decodeEntities, decodeText } from '../html';
 import { imageUrl, invalidateCatalog } from '../catalog';
+import { ensureSiteTables } from '../schema';
 import { getBranchIds } from './categories';
 import {
+	DEFAULT_ATTRIBUTE_GROUP_ID,
 	bool,
 	escapeLike,
 	getKeyword,
@@ -27,7 +29,6 @@ import {
 } from './common';
 import type { AdminProduct, AdminProductAttributeValue, AdminProductList } from '@/types/admin';
 
-const DEFAULT_ATTRIBUTE_GROUP_ID = 11; // «Default» — сюди потрапляють нові характеристики
 const MAX_PAGE_SIZE = 200;
 
 // ---------- список ----------
@@ -99,20 +100,23 @@ export const listProducts = async ({ q, categoryId, status, page, pageSize }: Pr
 // ---------- один товар ----------
 
 export const getProductForm = async (id: number): Promise<AdminProduct> => {
+	await ensureSiteTables();
 	const [rows, categories, attributes, images, keyword] = await Promise.all([
 		prisma.$queryRaw<
 			Array<{
 				name: string | null; model: string; sku: string; price: Prisma.Decimal; quantity: number; minimum: number;
 				subtract: number; stockStatusId: number; status: number; sortOrder: number; manufacturerId: number;
 				image: string | null; description: string | null; metaTitle: string | null; metaDescription: string | null;
-				metaH1: string | null;
+				metaH1: string | null; noindex: number; imageAlt: string | null;
 			}>
 		>`
 			SELECT pd.name, p.model, p.sku, p.price, p.quantity, p.minimum, p.subtract, p.stock_status_id AS stockStatusId,
 				p.status, p.sort_order AS sortOrder, p.manufacturer_id AS manufacturerId, p.image,
-				pd.description, pd.meta_title AS metaTitle, pd.meta_description AS metaDescription, pd.meta_h1 AS metaH1
+				pd.description, pd.meta_title AS metaTitle, pd.meta_description AS metaDescription, pd.meta_h1 AS metaH1,
+				p.noindex, ks.image_alt AS imageAlt
 			FROM oc_product p
 			LEFT JOIN oc_product_description pd ON pd.product_id = p.product_id AND pd.language_id = ${LANGUAGE_ID}
+			LEFT JOIN klip_product_seo ks ON ks.product_id = p.product_id
 			WHERE p.product_id = ${id}`,
 		prisma.$queryRaw<Array<{ categoryId: number; main: number; keyword: string | null }>>`
 			SELECT pc.category_id AS categoryId, pc.main_category AS main, su.keyword
@@ -155,6 +159,8 @@ export const getProductForm = async (id: number): Promise<AdminProduct> => {
 		metaTitle: decodeText(row.metaTitle ?? ''),
 		metaDescription: decodeText(row.metaDescription ?? ''),
 		metaH1: decodeText(row.metaH1 ?? ''),
+		indexable: toNumber(row.noindex) !== 0,
+		imageAlt: row.imageAlt ?? '',
 		keyword,
 		categoryIds: categories.map(category => toNumber(category.categoryId)),
 		mainCategoryId: main ? toNumber(main.categoryId) : null,
@@ -209,6 +215,8 @@ const parseProduct = (body: Record<string, unknown>) => {
 		metaTitle: str(body.metaTitle, 255, 'Meta title'),
 		metaDescription: str(body.metaDescription, 255, 'Meta description'),
 		metaH1: str(body.metaH1, 255, 'H1'),
+		indexable: body.indexable === undefined ? true : bool(body.indexable),
+		imageAlt: str(body.imageAlt, 255, 'Alt фото'),
 		keyword: str(body.keyword, 200, 'SEO-адреса').toLowerCase(),
 		categoryIds,
 		mainCategoryId: mainCategoryId && categoryIds.includes(mainCategoryId) ? mainCategoryId : (categoryIds[0] ?? null),
@@ -304,6 +312,15 @@ const writeProductDetails = async (tx: Tx, productId: number, input: ProductInpu
 	}
 
 	await tx.$executeRaw`INSERT IGNORE INTO oc_product_to_store (product_id, store_id) VALUES (${productId}, ${STORE_ID})`;
+	// ocStore: noindex = 1 — індексувати, 0 — ні
+	await tx.$executeRaw`UPDATE oc_product SET noindex = ${input.indexable ? 1 : 0} WHERE product_id = ${productId}`;
+	if (input.imageAlt) {
+		await tx.$executeRaw`
+			INSERT INTO klip_product_seo (product_id, image_alt) VALUES (${productId}, ${input.imageAlt})
+			ON DUPLICATE KEY UPDATE image_alt = VALUES(image_alt)`;
+	} else {
+		await tx.$executeRaw`DELETE FROM klip_product_seo WHERE product_id = ${productId}`;
+	}
 	// Як у старому магазині: адреса товару закінчується його id
 	const keyword = input.keyword || `${slugify(input.name) || 'tovar'}-${productId}`;
 	await setKeyword(tx, `product_id=${productId}`, keyword);
@@ -311,6 +328,7 @@ const writeProductDetails = async (tx: Tx, productId: number, input: ProductInpu
 
 export const saveProduct = async (id: number | null, body: Record<string, unknown>): Promise<{ id: number }> => {
 	const input = parseProduct(body);
+	await ensureSiteTables();
 	await validateReferences(input);
 
 	const productId = await withConnection(async tx => {
@@ -364,6 +382,7 @@ const deleteProductRows = async (db: Tx | typeof prisma, ids: number[]) => {
 	await db.$executeRaw`DELETE FROM oc_product_special WHERE product_id IN (${list})`;
 	await db.$executeRaw`DELETE FROM oc_product_discount WHERE product_id IN (${list})`;
 	await db.$executeRaw`DELETE FROM oc_product_option WHERE product_id IN (${list})`;
+	await db.$executeRaw`DELETE FROM klip_product_seo WHERE product_id IN (${list})`;
 	await db.$executeRaw`DELETE FROM oc_product_option_value WHERE product_id IN (${list})`;
 	await db.$executeRaw`DELETE FROM oc_product_filter WHERE product_id IN (${list})`;
 	await db.$executeRaw`DELETE FROM oc_product_reward WHERE product_id IN (${list})`;
@@ -375,6 +394,7 @@ const deleteProductRows = async (db: Tx | typeof prisma, ids: number[]) => {
 /** Видаляє товари. Уже оформлені замовлення зберігають свою копію назви й ціни */
 export const deleteProducts = async (ids: number[]) => {
 	if (!ids.length) return;
+	await ensureSiteTables();
 	await deleteProductRows(prisma, ids);
 	invalidateCatalog();
 };

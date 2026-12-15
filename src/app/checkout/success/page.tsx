@@ -4,9 +4,11 @@ import Link from 'next/link';
 import { readLastOrder, type LastOrder } from '@/helpers/lastOrder';
 import { Requisites } from '@/shared/Requisites';
 import { SectionTitle } from '@/shared/SectionTitle';
-import { CONTACTS, formatPrice } from '@/config';
+import { formatPrice, telegramLink, viberLink } from '@/config';
+import { useSite } from '@/app/providers/SiteProvider';
 
 const OrderSuccess = () => {
+	const { settings } = useSite();
 	const [order, setOrder] = useState<LastOrder | null | undefined>(undefined);
 
 	useEffect(() => setOrder(readLastOrder()), []);
@@ -35,14 +37,14 @@ const OrderSuccess = () => {
 					<Requisites purpose={`Оплата замовлення №${order.orderId}`} />
 					<p className='text-sm 3xl:text-lg'>
 						Після оплати надішліть, будь ласка, скриншот у{' '}
-						<a href={CONTACTS.viber} className='text-amber-700 underline'>
+						<a href={viberLink(settings.viber || settings.phone)} className='text-amber-700 underline'>
 							Viber
 						</a>{' '}
 						або{' '}
-						<a href={CONTACTS.telegram} target='_blank' rel='noopener noreferrer' className='text-amber-700 underline'>
+						<a href={telegramLink(settings.telegram)} target='_blank' rel='noopener noreferrer' className='text-amber-700 underline'>
 							Telegram
 						</a>{' '}
-						на номер {CONTACTS.phone}. Відправляємо після повної оплати.
+						на номер {settings.phone}. Відправляємо після повної оплати.
 					</p>
 				</section>
 
@@ -72,8 +74,8 @@ const OrderSuccess = () => {
 
 				<p>
 					Менеджер зв&apos;яжеться з вами для підтвердження. Питання —{' '}
-					<a href={`tel:${CONTACTS.phone}`} className='text-amber-700 underline'>
-						{CONTACTS.phone}
+					<a href={`tel:${settings.phone}`} className='text-amber-700 underline'>
+						{settings.phone}
 					</a>
 					.
 				</p>

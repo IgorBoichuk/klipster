@@ -2,7 +2,7 @@ import type { Metadata } from 'next';
 import { AdminShell } from '@/shared/admin/AdminShell';
 
 export const metadata: Metadata = {
-	title: 'Адмінка — Klipster',
+	title: { absolute: 'Адмінка' },
 	robots: { index: false, follow: false },
 };
 

@@ -1,3 +1,4 @@
+'use client';
 import { useMemo, useState } from 'react';
 import { cn } from '@/config';
 import type { Facet } from '@/types';

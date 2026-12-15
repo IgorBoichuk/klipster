@@ -10,12 +10,11 @@ import prisma from '../../prisma/lib/prisma';
 import { decodeText } from './html';
 import { getShopSettings } from './settings';
 import { getCity, getDepartment } from './novaposhta';
-import { MIN_ORDER_SUM } from '@/config';
+import { getSiteSettings } from './siteSettings';
 import type { OrderRequest, OrderResult } from '@/types';
 
 const LANGUAGE_ID = 1;
 const STORE_ID = 0;
-const STORE_NAME = 'Klipster'; // так замовлення з нового сайту видно в адмінці
 const CURRENCY_ID = 1; // UAH
 const MAX_ITEMS = 100;
 const MAX_QUANTITY = 999;
@@ -179,7 +178,8 @@ export const createOrder = async (body: Partial<OrderRequest>, meta: RequestMeta
 	});
 
 	const total = lines.reduce((sum, line) => sum + line.total, 0);
-	if (total < MIN_ORDER_SUM) throw new OrderError(`Мінімальна сума замовлення — ${MIN_ORDER_SUM} грн`);
+	const site = await getSiteSettings();
+	if (total < site.minOrderSum) throw new OrderError(`Мінімальна сума замовлення — ${site.minOrderSum} грн`);
 
 	const city = await getCity(order.cityRef);
 	if (!city) throw new OrderError('Місто не знайдено. Оберіть його зі списку.');
@@ -203,7 +203,7 @@ export const createOrder = async (body: Partial<OrderRequest>, meta: RequestMeta
 			await tx.$executeRaw`
 				INSERT INTO oc_order SET
 					invoice_no = 0, invoice_prefix = ${settings.invoicePrefix}, novaposhta_cn_number = '', novaposhta_cn_ref = '',
-					store_id = ${STORE_ID}, store_name = ${STORE_NAME}, store_url = ${meta.storeUrl},
+					store_id = ${STORE_ID}, store_name = ${site.companyName.slice(0, 64)}, store_url = ${meta.storeUrl},
 					customer_id = 0, customer_group_id = ${settings.customerGroupId},
 					firstname = ${order.firstname}, lastname = ${order.lastname}, email = ${order.email},
 					telephone = ${order.telephone}, fax = '', custom_field = '[]',
@@ -243,7 +243,7 @@ export const createOrder = async (body: Partial<OrderRequest>, meta: RequestMeta
 
 				await tx.$executeRaw`
 					INSERT INTO oc_order_history SET order_id = ${orderId}, order_status_id = ${settings.orderStatusId},
-						notify = 0, comment = 'Замовлення з сайту Klipster. Оплата на рахунок ФОП.', date_added = NOW()`;
+						notify = 0, comment = ${`Замовлення з сайту ${site.companyName}. Оплата на рахунок ФОП.`}, date_added = NOW()`;
 
 				// Списуємо залишки, як це робить OpenCart для нового замовлення.
 				// Умова в UPDATE захищає від продажу більшого, ніж є, якщо два покупці замовляють одночасно.

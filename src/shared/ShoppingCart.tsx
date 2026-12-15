@@ -9,12 +9,14 @@ import { usePopup } from '@/app/hooks/usePopup';
 import { SectionTitle } from './SectionTitle';
 import { QuantityInput } from './QuantityInput';
 import { useCart } from '@/app/providers/CartContext';
-import { formatPrice, MIN_ORDER_SUM } from '@/config';
+import { formatPrice } from '@/config';
+import { useSite } from '@/app/providers/SiteProvider';
 
 export const ShoppingCart = () => {
 	const { partsInCart, totalPrice, removeFromCart, updateQuantity } = useCart();
 	const { isOpenCart, openCart, closeCart } = usePopup();
-	const canOrder = totalPrice >= MIN_ORDER_SUM;
+	const { minOrderSum } = useSite().settings;
+	const canOrder = totalPrice >= minOrderSum;
 
 	return (
 		<div>
@@ -81,7 +83,7 @@ export const ShoppingCart = () => {
 						)}
 
 						<div className='3xl:text-xl'>
-							{!canOrder && <p className='text-red-600'>Мінімальна сума до замовлення {MIN_ORDER_SUM} грн</p>}
+							{!canOrder && <p className='text-red-600'>Мінімальна сума до замовлення {minOrderSum} грн</p>}
 							<p>Сума Вашого замовлення {formatPrice(totalPrice)}</p>
 						</div>
 

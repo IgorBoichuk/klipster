@@ -70,6 +70,8 @@ export interface AdminProduct {
 	metaTitle: string;
 	metaDescription: string;
 	metaH1: string;
+	indexable: boolean; // false — noindex (oc_product.noindex = 0)
+	imageAlt: string; // alt фото; порожнє — «назва бренд артикул»
 	keyword: string;
 	categoryIds: number[];
 	mainCategoryId: number | null;
@@ -90,6 +92,7 @@ export interface AdminCategoryForm {
 	metaTitle: string;
 	metaDescription: string;
 	metaH1: string;
+	indexable: boolean; // false — noindex (oc_category.noindex = 0)
 	keyword: string;
 }
 
@@ -135,4 +138,41 @@ export interface AdminMe {
 	name: string;
 	login: string;
 	mustChangePassword: boolean;
+}
+
+// ---------- характеристики (як у OpenCart: Каталог → Атрибути / Групи атрибутів) ----------
+
+export interface AdminAttributeRow {
+	id: number;
+	name: string;
+	groupId: number;
+	groupName: string;
+	sortOrder: number;
+	productCount: number; // скільки товарів мають цю характеристику
+}
+
+export type AdminAttributeSort = 'name' | 'group' | 'sort' | 'products';
+
+export interface AdminAttributeList {
+	attributes: AdminAttributeRow[];
+	totalCount: number;
+	page: number;
+	pageSize: number;
+}
+
+export interface AdminAttributeForm {
+	id: number | null;
+	name: string;
+	groupId: number;
+	sortOrder: number;
+	productCount?: number;
+}
+
+export interface AdminAttributeGroup {
+	id: number | null;
+	name: string;
+	sortOrder: number;
+	showOnSite: boolean; // false — характеристики групи не показуються на сайті (технічні)
+	attributeCount?: number;
+	isDefault?: boolean; // сюди потрапляють нові характеристики з форми товару — видаляти не можна
 }

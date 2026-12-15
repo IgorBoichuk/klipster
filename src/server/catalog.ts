@@ -14,6 +14,7 @@ import prisma from '../../prisma/lib/prisma';
 import { decodeText, descriptionToHtml } from './html';
 import { getShopSettings, isOrderable, type ShopSettings } from './settings';
 import { ensureSiteTables } from './schema';
+import { cached as cachedIn, invalidateCache } from './cache';
 import { FILTER_ALIASES, filterKeyOf, safeDecode } from '@/config';
 import type {
 	ActiveFilters,
@@ -22,14 +23,14 @@ import type {
 	CategoryRef,
 	Facet,
 	ProductDetails,
+	SearchPage,
+	SeoFields,
 	ProductsPage,
 	ProductSummary,
 } from '@/types';
 
 const LANGUAGE_ID = 1; // Українська — єдина мова в магазині
 const STORE_ID = 0;
-export const HIDDEN_ATTRIBUTE_GROUP_IDS = [12]; // «Технічний параметр»: prom id, RZ ID, epic_id
-const CACHE_TTL = 10 * 60 * 1000;
 export const MAX_PAGE_SIZE = 100;
 
 const IMAGE_BASE_URL = (process.env.IMAGE_BASE_URL || 'https://genox.com.ua/image/').replace(/\/?$/, '/');
@@ -52,38 +53,8 @@ const productSlug = (keyword: string | null, id: number) => {
 const byOrderThenName = <T extends { sortOrder: number; name: string }>(a: T, b: T) =>
 	a.sortOrder - b.sortOrder || a.name.localeCompare(b.name, 'uk');
 
-// Версія каталогу: адмінка збільшує її після змін, і всі кеші перечитують дані.
-// Лежить у globalThis, бо кожен API-маршрут може мати власну копію цього модуля
-const versionHolder = globalThis as unknown as { klipCatalogVersion?: number };
-const catalogVersion = () => versionHolder.klipCatalogVersion ?? 0;
-
 /** Скидає кеш каталогу після змін в адмінці */
-export const invalidateCatalog = () => {
-	versionHolder.klipCatalogVersion = catalogVersion() + 1;
-};
-
-/** Кеш з TTL; паралельні запити чекають на одне завантаження */
-const cached = <T>(loader: () => Promise<T>) => {
-	let value: { data: T; loadedAt: number; version: number } | null = null;
-	let pending: Promise<T> | null = null;
-	return (): Promise<T> => {
-		if (value && value.version === catalogVersion() && Date.now() - value.loadedAt < CACHE_TTL) {
-			return Promise.resolve(value.data);
-		}
-		if (!pending) {
-			const version = catalogVersion();
-			pending = loader()
-				.then(data => {
-					value = { data, loadedAt: Date.now(), version };
-					return data;
-				})
-				.finally(() => {
-					pending = null;
-				});
-		}
-		return pending;
-	};
-};
+export const invalidateCatalog = () => invalidateCache('catalog');
 
 // ---------- дерево категорій ----------
 
@@ -91,7 +62,12 @@ interface CategoryNode extends Category {
 	sortOrder: number;
 	children: CategoryNode[];
 	parent: CategoryNode | null;
+	description: string;
+	seo: SeoFields;
 }
+
+// У OpenCart (ocStore) noindex = 1 означає «індексувати», 0 — «не індексувати»
+const isIndexable = (noindex: unknown) => toNumber(noindex) !== 0;
 
 interface CategoryTree {
 	byId: Map<number, CategoryNode>;
@@ -117,10 +93,16 @@ const breadcrumbsOf = (node: CategoryNode | null | undefined): CategoryRef[] => 
 	return path;
 };
 
-const getCategoryTree = cached(async (): Promise<CategoryTree> => {
+const getCategoryTree = cachedIn('catalog', async (): Promise<CategoryTree> => {
 	const [rows, counts] = await Promise.all([
-		prisma.$queryRaw<Array<{ id: number; parentId: number; sortOrder: number; image: string | null; name: string; slug: string | null }>>`
-			SELECT c.category_id AS id, c.parent_id AS parentId, c.sort_order AS sortOrder, c.image, cd.name, su.keyword AS slug
+		prisma.$queryRaw<
+			Array<{
+				id: number; parentId: number; sortOrder: number; image: string | null; name: string; slug: string | null;
+				description: string | null; metaTitle: string | null; metaDescription: string | null; metaH1: string | null; noindex: number;
+			}>
+		>`
+			SELECT c.category_id AS id, c.parent_id AS parentId, c.sort_order AS sortOrder, c.image, cd.name, su.keyword AS slug,
+				cd.description, cd.meta_title AS metaTitle, cd.meta_description AS metaDescription, cd.meta_h1 AS metaH1, c.noindex
 			FROM oc_category c
 			JOIN oc_category_description cd ON cd.category_id = c.category_id AND cd.language_id = ${LANGUAGE_ID}
 			JOIN oc_category_to_store cs ON cs.category_id = c.category_id AND cs.store_id = ${STORE_ID}
@@ -150,6 +132,13 @@ const getCategoryTree = cached(async (): Promise<CategoryTree> => {
 			level: 0,
 			children: [],
 			parent: null,
+			description: descriptionToHtml(row.description),
+			seo: {
+				metaTitle: decodeText(row.metaTitle),
+				metaDescription: decodeText(row.metaDescription),
+				h1: decodeText(row.metaH1),
+				indexable: isIndexable(row.noindex),
+			},
 		});
 	}
 
@@ -213,7 +202,7 @@ interface CategoryAttributeSetting {
 
 interface AttributeMeta {
 	names: Map<number, string>;
-	groups: Map<number, number>;
+	hidden: Set<number>; // характеристики з груп, вимкнених для сайту (oc_attribute_group.show_on_site = 0)
 	settings: Map<number, Map<number, CategoryAttributeSetting>>; // category_id → attribute_id → налаштування
 }
 
@@ -226,10 +215,11 @@ interface ProductIndex {
 const loadAttributeMeta = async (): Promise<AttributeMeta> => {
 	await ensureSiteTables();
 	const [attributes, rows] = await Promise.all([
-		prisma.$queryRaw<Array<{ id: number; groupId: number; name: string }>>`
-			SELECT a.attribute_id AS id, a.attribute_group_id AS groupId, ad.name
+		prisma.$queryRaw<Array<{ id: number; shown: number; name: string }>>`
+			SELECT a.attribute_id AS id, IFNULL(ag.show_on_site, 1) AS shown, ad.name
 			FROM oc_attribute a
-			JOIN oc_attribute_description ad ON ad.attribute_id = a.attribute_id AND ad.language_id = ${LANGUAGE_ID}`,
+			JOIN oc_attribute_description ad ON ad.attribute_id = a.attribute_id AND ad.language_id = ${LANGUAGE_ID}
+			LEFT JOIN oc_attribute_group ag ON ag.attribute_group_id = a.attribute_group_id`,
 		prisma.$queryRaw<Array<{ categoryId: number; attributeId: number; isShown: number; isFilter: number; sortOrder: number }>>`
 			SELECT category_id AS categoryId, attribute_id AS attributeId, show_in_product AS isShown,
 				is_filter AS isFilter, sort_order AS sortOrder
@@ -252,7 +242,7 @@ const loadAttributeMeta = async (): Promise<AttributeMeta> => {
 
 	return {
 		names: new Map(attributes.map(row => [toNumber(row.id), decodeText(row.name)])),
-		groups: new Map(attributes.map(row => [toNumber(row.id), toNumber(row.groupId)])),
+		hidden: new Set(attributes.filter(row => !toNumber(row.shown)).map(row => toNumber(row.id))),
 		settings,
 	};
 };
@@ -283,8 +273,8 @@ const filterIdsOf = (node: CategoryNode | null | undefined, meta: AttributeMeta)
 /** Чи показувати характеристику в картці товару цієї категорії */
 const isAttributeVisible = (attributeId: number, node: CategoryNode | null | undefined, meta: AttributeMeta) => {
 	const setting = effectiveSettings(node, meta)?.get(attributeId);
-	// Нові характеристики, яких ще немає в налаштуваннях, показуємо — крім технічних
-	return setting ? setting.showInProduct : !HIDDEN_ATTRIBUTE_GROUP_IDS.includes(meta.groups.get(attributeId) ?? 0);
+	// Нові характеристики, яких ще немає в налаштуваннях, показуємо — крім груп, вимкнених для сайту
+	return setting ? setting.showInProduct : !meta.hidden.has(attributeId);
 };
 
 // "Audi, BMW" → ["Audi", "BMW"]
@@ -294,7 +284,7 @@ const splitValues = (text: string) =>
 		.map(value => value.trim())
 		.filter(Boolean);
 
-const getProductIndex = cached(async (): Promise<ProductIndex> => {
+const getProductIndex = cachedIn('catalog', async (): Promise<ProductIndex> => {
 	const meta = await loadAttributeMeta();
 	// Значення потрібні тільки для характеристик, які хоч у якійсь категорії є фільтрами
 	const filterAttributeIds = new Set(DEFAULT_FILTER_IDS);
@@ -401,7 +391,13 @@ interface ProductRow {
 	stockStatusId: number;
 	stockStatus: string | null;
 	keyword: string | null;
+	manufacturer: string | null;
+	imageAlt: string | null;
 }
+
+/** alt фото: заданий в адмінці або «назва бренд артикул» */
+const altOf = (row: ProductRow) =>
+	decodeText(row.imageAlt) || [decodeText(row.name), row.manufacturer ? decodeText(row.manufacturer) : '', row.sku.trim()].filter(Boolean).join(' ');
 
 const toSummary = (row: ProductRow, categorySlug: string, settings: ShopSettings): ProductSummary => {
 	const id = toNumber(row.id);
@@ -416,6 +412,7 @@ const toSummary = (row: ProductRow, categorySlug: string, settings: ShopSettings
 		// Як в OpenCart: якщо товар є на складі — «В наявності», інакше — статус із адмінки
 		stockStatus: inStock ? 'В наявності' : row.stockStatus || 'Немає в наявності',
 		url: `/categories/${encodeURIComponent(categorySlug)}/${encodeURIComponent(productSlug(row.keyword, id))}`,
+		imageAlt: altOf(row),
 	};
 };
 
@@ -427,16 +424,19 @@ const productCategorySlug = (tree: CategoryTree, index: ProductIndex, productId:
 /** Дочитує з бази товари за id і повертає їх у тому ж порядку */
 const loadSummaries = async (ids: number[]): Promise<ProductSummary[]> => {
 	if (ids.length === 0) return [];
+	await ensureSiteTables();
 	const [tree, index, settings, rows] = await Promise.all([
 		getCategoryTree(),
 		getProductIndex(),
 		getShopSettings(),
 		prisma.$queryRaw<ProductRow[]>`
 			SELECT p.product_id AS id, p.sku, p.price, p.quantity, p.image, p.stock_status_id AS stockStatusId,
-				pd.name, ss.name AS stockStatus, su.keyword
+				pd.name, ss.name AS stockStatus, su.keyword, m.name AS manufacturer, ks.image_alt AS imageAlt
 			FROM oc_product p
 			JOIN oc_product_description pd ON pd.product_id = p.product_id AND pd.language_id = ${LANGUAGE_ID}
 			LEFT JOIN oc_stock_status ss ON ss.stock_status_id = p.stock_status_id AND ss.language_id = ${LANGUAGE_ID}
+			LEFT JOIN oc_manufacturer m ON m.manufacturer_id = p.manufacturer_id
+			LEFT JOIN klip_product_seo ks ON ks.product_id = p.product_id
 			LEFT JOIN oc_seo_url su ON su.query = CONCAT('product_id=', p.product_id)
 				AND su.store_id = ${STORE_ID} AND su.language_id = ${LANGUAGE_ID}
 			WHERE p.product_id IN (${Prisma.join(ids)})`,
@@ -544,22 +544,53 @@ export const getCategoryPage = async (
 		breadcrumbs: breadcrumbsOf(node),
 		children: node.children.filter(child => child.productCount > 0).map(toCategory),
 		facets,
+		description: rewriteShopLinks(node.description, tree, index),
+		seo: node.seo,
 	};
 };
 
-export const searchProducts = async (query: string, page: number, pageSize: number): Promise<ProductsPage> => {
+/**
+ * Пошук за артикулом, назвою товару і назвою категорії. Спершу — точний збіг артикула,
+ * далі товари, у назві/артикулі яких є всі слова, далі ті, що знайшлися через назву категорії.
+ */
+export const searchProducts = async (query: string, page: number, pageSize: number): Promise<SearchPage> => {
 	const terms = query.toLowerCase().split(/\s+/).filter(Boolean).slice(0, 10);
-	if (terms.length === 0) return { products: [], totalCount: 0, page, pageSize };
+	if (terms.length === 0) return { products: [], totalCount: 0, page, pageSize, categories: [] };
 
-	const index = await getProductIndex();
+	const [tree, index] = await Promise.all([getCategoryTree(), getProductIndex()]);
 	const exact = query.trim().toLowerCase();
-	const ids = index.list
-		.filter(product => terms.every(term => product.searchText.includes(term)))
-		// Точний збіг артикула — першим
-		.sort((a, b) => Number(b.sku.toLowerCase() === exact) - Number(a.sku.toLowerCase() === exact))
-		.map(product => product.id);
 
-	return paginate(ids, page, pageSize);
+	// Текст категорії — назви всього шляху: «автозапчастини кріплення кліпси»
+	const categoryText = new Map<number, string>();
+	const textOfCategory = (id: number) => {
+		let text = categoryText.get(id);
+		if (text === undefined) {
+			text = breadcrumbsOf(tree.byId.get(id)).map(item => item.name).join(' ').toLowerCase();
+			categoryText.set(id, text);
+		}
+		return text;
+	};
+
+	const scored: Array<{ id: number; score: number }> = [];
+	for (const product of index.list) {
+		let score = 0;
+		if (product.sku.toLowerCase() === exact) score = 3;
+		else if (terms.every(term => product.searchText.includes(term))) score = 2;
+		else {
+			const text = `${product.searchText} ${product.categoryIds.map(textOfCategory).join(' ')}`;
+			if (terms.every(term => text.includes(term))) score = 1;
+		}
+		if (score) scored.push({ id: product.id, score });
+	}
+	// Стабільне сортування зберігає порядок індексу (спершу ті, що в наявності)
+	scored.sort((a, b) => b.score - a.score);
+
+	const categories = tree.list
+		.filter(category => terms.every(term => category.name.toLowerCase().includes(term)))
+		.slice(0, 12)
+		.map(({ id, name, slug }) => ({ id, name, slug }));
+
+	return { ...(await paginate(scored.map(item => item.id), page, pageSize)), categories };
 };
 
 export const getRecommendedProducts = async (limit: number): Promise<ProductSummary[]> => {
@@ -574,17 +605,22 @@ export const getRecommendedProducts = async (limit: number): Promise<ProductSumm
 };
 
 export const getProduct = async (id: number): Promise<ProductDetails | null> => {
+	await ensureSiteTables();
 	const [tree, index, settings, rows, images, attributes] = await Promise.all([
 		getCategoryTree(),
 		getProductIndex(),
 		getShopSettings(),
-		prisma.$queryRaw<Array<ProductRow & { model: string; description: string; manufacturer: string | null }>>`
+		prisma.$queryRaw<
+			Array<ProductRow & { model: string; description: string; metaTitle: string; metaDescription: string; metaH1: string; noindex: number }>
+		>`
 			SELECT p.product_id AS id, p.sku, p.model, p.price, p.quantity, p.image, p.stock_status_id AS stockStatusId,
-				pd.name, pd.description, ss.name AS stockStatus, su.keyword, m.name AS manufacturer
+				pd.name, pd.description, ss.name AS stockStatus, su.keyword, m.name AS manufacturer, ks.image_alt AS imageAlt,
+				pd.meta_title AS metaTitle, pd.meta_description AS metaDescription, pd.meta_h1 AS metaH1, p.noindex
 			FROM oc_product p
 			JOIN oc_product_description pd ON pd.product_id = p.product_id AND pd.language_id = ${LANGUAGE_ID}
 			LEFT JOIN oc_stock_status ss ON ss.stock_status_id = p.stock_status_id AND ss.language_id = ${LANGUAGE_ID}
 			LEFT JOIN oc_manufacturer m ON m.manufacturer_id = p.manufacturer_id
+			LEFT JOIN klip_product_seo ks ON ks.product_id = p.product_id
 			LEFT JOIN oc_seo_url su ON su.query = CONCAT('product_id=', p.product_id)
 				AND su.store_id = ${STORE_ID} AND su.language_id = ${LANGUAGE_ID}
 			WHERE p.product_id = ${id} AND p.status = 1`,
@@ -631,5 +667,85 @@ export const getProduct = async (id: number): Promise<ProductDetails | null> => 
 			})
 			.filter(attribute => attribute.value),
 		breadcrumbs: breadcrumbsOf(category),
+		seo: {
+			metaTitle: decodeText(row.metaTitle),
+			metaDescription: decodeText(row.metaDescription),
+			h1: decodeText(row.metaH1),
+			indexable: isIndexable(row.noindex),
+		},
 	};
+};
+
+// ---------- sitemap і старі адреси ----------
+
+const productUrlOf = (tree: CategoryTree, index: ProductIndex, id: number, keyword: string | null) =>
+	`/categories/${encodeURIComponent(productCategorySlug(tree, index, id))}/${encodeURIComponent(productSlug(keyword, id))}`;
+
+export interface SitemapEntry {
+	url: string; // шлях від кореня сайту
+	lastModified?: string;
+}
+
+/** Категорії з товарами й активні товари, які дозволено індексувати */
+export const getSitemapEntries = async (): Promise<{ categories: SitemapEntry[]; products: SitemapEntry[] }> => {
+	const [tree, index, rows] = await Promise.all([
+		getCategoryTree(),
+		getProductIndex(),
+		prisma.$queryRaw<Array<{ id: number; keyword: string | null; noindex: number; modified: string | null }>>`
+			SELECT p.product_id AS id, su.keyword, p.noindex,
+				IF(p.date_modified > '1971-01-01', DATE_FORMAT(p.date_modified, '%Y-%m-%d'), NULL) AS modified
+			FROM oc_product p
+			LEFT JOIN oc_seo_url su ON su.query = CONCAT('product_id=', p.product_id)
+				AND su.store_id = ${STORE_ID} AND su.language_id = ${LANGUAGE_ID}
+			WHERE p.status = 1`,
+	]);
+
+	const categories = tree.list
+		.map(category => tree.byId.get(category.id)!)
+		.filter(node => node.seo.indexable)
+		.map(node => ({ url: `/categories/${encodeURIComponent(node.slug)}` }));
+
+	const products = rows
+		.filter(row => index.byId.has(toNumber(row.id)) && isIndexable(row.noindex))
+		.map(row => ({ url: productUrlOf(tree, index, toNumber(row.id), row.keyword), lastModified: row.modified ?? undefined }));
+
+	return { categories, products };
+};
+
+/**
+ * Адреса на цьому сайті для старого посилання OpenCart:
+ * /<seo-адреса>, /розділ/<seo-адреса>, /index.php?route=product/product&product_id=5
+ */
+export const resolveLegacyUrl = async (segments: string[], query: Record<string, string | undefined>): Promise<string | null> => {
+	const [tree, index] = await Promise.all([getCategoryTree(), getProductIndex()]);
+
+	const forProduct = async (id: number) => {
+		if (!index.byId.has(id)) return null;
+		const rows = await prisma.$queryRaw<Array<{ keyword: string }>>`
+			SELECT keyword FROM oc_seo_url WHERE query = ${`product_id=${id}`} AND store_id = ${STORE_ID} LIMIT 1`;
+		return productUrlOf(tree, index, id, rows[0]?.keyword ?? null);
+	};
+	const forCategory = (id: number) => {
+		const node = tree.byId.get(id);
+		return node && node.productCount > 0 ? `/categories/${encodeURIComponent(node.slug)}` : null;
+	};
+
+	if (segments.length === 1 && segments[0] === 'index.php') {
+		const route = query.route ?? 'common/home';
+		if (route === 'common/home') return '/';
+		if (route === 'product/product') return forProduct(Number(query.product_id));
+		if (route === 'product/category') return forCategory(Number(query.path?.split('_').pop()));
+		if (route === 'product/search') return query.search ? `/search?${new URLSearchParams({ query: query.search })}` : '/search';
+		return null;
+	}
+
+	const keyword = segments.at(-1);
+	if (!keyword) return null;
+	const rows = await prisma.$queryRaw<Array<{ query: string }>>`
+		SELECT query FROM oc_seo_url WHERE keyword = ${keyword} AND store_id = ${STORE_ID} LIMIT 1`;
+	const target = rows[0]?.query ?? '';
+	const [type, rawId] = target.split('=');
+	if (type === 'product_id') return forProduct(Number(rawId));
+	if (type === 'category_id') return forCategory(Number(rawId));
+	return null;
 };

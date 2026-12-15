@@ -20,6 +20,7 @@ const EMPTY: AdminCategoryForm = {
 	metaTitle: '',
 	metaDescription: '',
 	metaH1: '',
+	indexable: true,
 	keyword: '',
 };
 
@@ -159,6 +160,9 @@ const AdminCategoryEdit = () => {
 							<Field label='Meta description' htmlFor='meta-description'>
 								<input id='meta-description' value={form.metaDescription} onChange={e => set('metaDescription', e.target.value)} className={inputClass} maxLength={255} />
 							</Field>
+							<div className='md:col-span-2'>
+								<Checkbox checked={form.indexable} onChange={value => set('indexable', value)} label='Індексувати пошуковими системами (без галки — noindex і немає в sitemap)' />
+							</div>
 						</div>
 					</Card>
 

@@ -1,8 +1,7 @@
 'use client';
-import { Suspense, type ReactNode } from 'react';
+import type { ReactNode } from 'react';
 import { usePathname } from 'next/navigation';
 import { Container } from '@/shared/Container';
-import { Loader } from '@/shared/Loader';
 
 interface SiteFrameProps {
 	header: ReactNode;
@@ -20,7 +19,8 @@ export const SiteFrame = ({ header, footer, after, children }: SiteFrameProps) =
 		<>
 			{header}
 			<Container custom='flex-1 w-full'>
-				<Suspense fallback={<Loader />}>{children}</Suspense>
+				{/* Без Suspense: сторінка рендериться до відправки відповіді, тож працюють коди 404 і 301/308 */}
+				{children}
 				{after}
 			</Container>
 			{footer}

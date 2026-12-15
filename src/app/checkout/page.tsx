@@ -9,7 +9,8 @@ import { saveLastOrder } from '@/helpers/lastOrder';
 import { SectionTitle } from '@/shared/SectionTitle';
 import { CityAutocomplete } from '@/shared/checkout/CityAutocomplete';
 import { DepartmentPicker } from '@/shared/checkout/DepartmentPicker';
-import { cn, formatPrice, FREE_SHIPPING_FROM, MIN_ORDER_SUM } from '@/config';
+import { cn, formatPrice } from '@/config';
+import { useSite } from '@/app/providers/SiteProvider';
 import type { DeliveryMethod, NpCity, NpDepartment } from '@/types';
 
 const CONTACT_KEY = 'checkout-contact';
@@ -65,7 +66,8 @@ const Checkout = () => {
 		}
 	}, []);
 
-	const canOrder = partsInCart.length > 0 && totalPrice >= MIN_ORDER_SUM;
+	const { minOrderSum, freeShippingFrom } = useSite().settings;
+	const canOrder = partsInCart.length > 0 && totalPrice >= minOrderSum;
 
 	const onSubmit = async (event: React.FormEvent<HTMLFormElement>) => {
 		event.preventDefault();
@@ -214,7 +216,7 @@ const Checkout = () => {
 						)}
 
 						<p className='text-sm 3xl:text-lg text-slate-500'>
-							Доставка — за тарифами Нової Пошти, оплачується при отриманні. Безкоштовно від {formatPrice(FREE_SHIPPING_FROM)}.
+							Доставка — за тарифами Нової Пошти, оплачується при отриманні. Безкоштовно від {formatPrice(freeShippingFrom)}.
 							Відправляємо в будні; замовлення, оплачені до 10:00, — того ж дня.
 						</p>
 					</Section>
@@ -267,7 +269,7 @@ const Checkout = () => {
 						<span>Разом</span>
 						<span>{formatPrice(totalPrice)}</span>
 					</div>
-					{!canOrder && <p className='text-red-600'>Мінімальна сума замовлення — {formatPrice(MIN_ORDER_SUM)}</p>}
+					{!canOrder && <p className='text-red-600'>Мінімальна сума замовлення — {formatPrice(minOrderSum)}</p>}
 					{error && (
 						<p role='alert' className='rounded-lg bg-red-50 border border-red-300 px-3 py-2 text-red-700'>
 							{error}

@@ -15,8 +15,8 @@ export const readViewedProducts = (): ProductSummary[] => {
 };
 
 export const addViewedProduct = (product: ProductSummary) => {
-	const { id, name, sku, price, image, inStock, stockStatus, url } = product;
-	const list = [{ id, name, sku, price, image, inStock, stockStatus, url }, ...readViewedProducts().filter(item => item.id !== id)];
+	const { id, name, sku, price, image, inStock, stockStatus, url, imageAlt } = product;
+	const list = [{ id, name, sku, price, image, inStock, stockStatus, url, imageAlt }, ...readViewedProducts().filter(item => item.id !== id)];
 	localStorage.setItem(STORAGE_KEY, JSON.stringify(list.slice(0, MAX_ITEMS)));
 	window.dispatchEvent(new Event(VIEWED_EVENT));
 };

@@ -1,0 +1,45 @@
+// Налаштування сайту з адмінки (публічні: усе це показується на сайті)
+
+export interface SiteSettings {
+	companyName: string;
+	siteUrl: string; // https://example.com — для canonical, sitemap і Open Graph; порожньо — з адреси запиту
+	logo: string | null; // /uploads/… або null — стандартний логотип
+	aboutHtml: string; // блок «Про нас» на головній
+	homeTitle: string;
+	homeDescription: string;
+	phone: string;
+	email: string;
+	viber: string; // номер телефону для Viber
+	telegram: string; // посилання t.me/… або @username
+	address: string;
+	workHours: string;
+	requisitesRecipient: string;
+	requisitesIban: string;
+	requisitesTaxId: string;
+	minOrderSum: number;
+	freeShippingFrom: number; // 0 — без безкоштовної доставки
+}
+
+export interface MenuItem {
+	title: string;
+	href: string;
+}
+
+// Те, що отримують клієнтські компоненти через контекст
+export interface PublicSite {
+	settings: SiteSettings;
+	menu: MenuItem[];
+}
+
+export interface SitePage {
+	id: number;
+	slug: string;
+	title: string;
+	content: string;
+	metaTitle: string;
+	metaDescription: string;
+	status: boolean;
+	showInMenu: boolean;
+	sortOrder: number;
+	updatedAt: string | null;
+}
