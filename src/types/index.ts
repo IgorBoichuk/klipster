@@ -63,6 +63,44 @@ export interface ProductsPage {
 	pageSize: number;
 }
 
+// ---------- оформлення замовлення ----------
+
+export interface NpCity {
+	ref: string;
+	name: string;
+	area: string; // область
+	type: string; // місто / село / смт
+}
+
+export interface NpDepartment {
+	ref: string;
+	number: number;
+	name: string; // «Відділення №2: вул. Богатирська, 11»
+	isPostomat: boolean;
+}
+
+export type DeliveryMethod = 'department' | 'courier';
+
+export interface OrderRequest {
+	firstname: string;
+	lastname: string;
+	telephone: string;
+	email?: string;
+	delivery: DeliveryMethod;
+	cityRef: string;
+	departmentRef?: string; // для доставки у відділення
+	address?: string; // для кур'єра: вулиця, будинок, квартира
+	comment?: string;
+	items: Array<{ id: number; quantity: number }>;
+	website?: string; // пастка для ботів: людина це поле не бачить і не заповнює
+}
+
+export interface OrderResult {
+	orderId: number;
+	total: number;
+	items: Array<{ id: number; name: string; sku: string; quantity: number; price: number; total: number }>;
+}
+
 export interface CategoryPage extends ProductsPage {
 	category: CategoryRef;
 	breadcrumbs: CategoryRef[];

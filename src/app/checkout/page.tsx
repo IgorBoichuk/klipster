@@ -1,0 +1,292 @@
+'use client';
+import { useEffect, useState } from 'react';
+import Image from 'next/image';
+import Link from 'next/link';
+import { useRouter } from 'next/navigation';
+import { useCart } from '@/app/providers/CartContext';
+import { createOrder } from '@/helpers/api';
+import { saveLastOrder } from '@/helpers/lastOrder';
+import { SectionTitle } from '@/shared/SectionTitle';
+import { CityAutocomplete } from '@/shared/checkout/CityAutocomplete';
+import { DepartmentPicker } from '@/shared/checkout/DepartmentPicker';
+import { cn, formatPrice, FREE_SHIPPING_FROM, MIN_ORDER_SUM } from '@/config';
+import type { DeliveryMethod, NpCity, NpDepartment } from '@/types';
+
+const CONTACT_KEY = 'checkout-contact';
+
+const inputClass =
+	'w-full rounded-lg border border-slate-300 px-3 py-2 3xl:py-3 focus:outline-none focus:ring-2 focus:ring-amber-400 bg-cwhite';
+const labelClass = 'block mb-1 text-sm 3xl:text-lg font-medium';
+
+const Section = ({ number, title, children }: { number: number; title: string; children: React.ReactNode }) => (
+	<fieldset className='rounded-xl border p-4 3xl:p-8 grid gap-4 3xl:gap-6'>
+		<legend className='px-2 text-lg 3xl:text-2xl font-semibold'>
+			<span className='inline-flex items-center justify-center w-7 h-7 3xl:w-10 3xl:h-10 mr-2 rounded-full bg-cyellow text-cblack'>
+				{number}
+			</span>
+			{title}
+		</legend>
+		{children}
+	</fieldset>
+);
+
+const Checkout = () => {
+	const router = useRouter();
+	const { partsInCart, isReady, totalPrice, clearCart } = useCart();
+	// Кошик живе в localStorage: до монтування рендеримо те саме, що й сервер
+	const [isMounted, setIsMounted] = useState(false);
+	useEffect(() => setIsMounted(true), []);
+
+	const [firstname, setFirstname] = useState('');
+	const [lastname, setLastname] = useState('');
+	const [telephone, setTelephone] = useState('+380');
+	const [email, setEmail] = useState('');
+	const [delivery, setDelivery] = useState<DeliveryMethod>('department');
+	const [city, setCity] = useState<NpCity | null>(null);
+	const [department, setDepartment] = useState<NpDepartment | null>(null);
+	const [address, setAddress] = useState('');
+	const [comment, setComment] = useState('');
+	const [website, setWebsite] = useState(''); // пастка для ботів
+	const [isSubmitting, setIsSubmitting] = useState(false);
+	const [error, setError] = useState<string | null>(null);
+
+	// Підставляємо контакти з попереднього замовлення
+	useEffect(() => {
+		try {
+			const saved = JSON.parse(localStorage.getItem(CONTACT_KEY) ?? 'null');
+			if (saved) {
+				setFirstname(saved.firstname ?? '');
+				setLastname(saved.lastname ?? '');
+				setTelephone(saved.telephone ?? '+380');
+				setEmail(saved.email ?? '');
+			}
+		} catch {
+			// пошкоджені дані — просто ігноруємо
+		}
+	}, []);
+
+	const canOrder = partsInCart.length > 0 && totalPrice >= MIN_ORDER_SUM;
+
+	const onSubmit = async (event: React.FormEvent<HTMLFormElement>) => {
+		event.preventDefault();
+		setError(null);
+
+		if (!city) return setError('Оберіть місто зі списку');
+		if (delivery === 'department' && !department) return setError('Оберіть відділення Нової Пошти');
+
+		setIsSubmitting(true);
+		try {
+			const result = await createOrder({
+				firstname,
+				lastname,
+				telephone,
+				email,
+				delivery,
+				cityRef: city.ref,
+				departmentRef: department?.ref,
+				address,
+				comment,
+				website,
+				items: partsInCart.map(item => ({ id: item.id, quantity: item.quantity })),
+			});
+
+			localStorage.setItem(CONTACT_KEY, JSON.stringify({ firstname, lastname, telephone, email }));
+			saveLastOrder({
+				...result,
+				delivery: delivery === 'department' ? `${city.name}, ${department?.name}` : `${city.name}, ${address}`,
+			});
+			clearCart();
+			router.push('/checkout/success');
+		} catch (submitError) {
+			setError(submitError instanceof Error ? submitError.message : 'Не вдалося оформити замовлення');
+			setIsSubmitting(false);
+		}
+	};
+
+	if (!isMounted || !isReady) {
+		return (
+			<div className='py-10 3xl:text-xl'>
+				<SectionTitle title='Оформлення замовлення' />
+				<p className='text-slate-500'>Завантаження кошика…</p>
+			</div>
+		);
+	}
+
+	if (partsInCart.length === 0 && !isSubmitting) {
+		return (
+			<div className='py-10 3xl:text-xl'>
+				<SectionTitle title='Оформлення замовлення' />
+				<p className='pb-6'>Кошик порожній.</p>
+				<Link href='/categories' className='rounded-xl bg-cyellow px-4 py-2 3xl:px-6 3xl:py-3'>
+					Перейти до каталогу
+				</Link>
+			</div>
+		);
+	}
+
+	return (
+		<div className='pb-10 3xl:text-xl'>
+			<SectionTitle title='Оформлення замовлення' />
+
+			<form onSubmit={onSubmit} noValidate className='grid lg:grid-cols-[1fr_380px] 3xl:grid-cols-[1fr_560px] gap-6 3xl:gap-12 items-start'>
+				<div className='grid gap-6 3xl:gap-10'>
+					<Section number={1} title='Контактні дані'>
+						<div className='grid sm:grid-cols-2 gap-4'>
+							<div>
+								<label htmlFor='lastname' className={labelClass}>
+									Прізвище *
+								</label>
+								<input id='lastname' required maxLength={32} autoComplete='family-name' value={lastname} onChange={e => setLastname(e.target.value)} className={inputClass} />
+							</div>
+							<div>
+								<label htmlFor='firstname' className={labelClass}>
+									Ім&apos;я *
+								</label>
+								<input id='firstname' required maxLength={32} autoComplete='given-name' value={firstname} onChange={e => setFirstname(e.target.value)} className={inputClass} />
+							</div>
+							<div>
+								<label htmlFor='telephone' className={labelClass}>
+									Телефон *
+								</label>
+								<input id='telephone' type='tel' required maxLength={19} autoComplete='tel' placeholder='+380XXXXXXXXX' value={telephone} onChange={e => setTelephone(e.target.value)} className={inputClass} />
+							</div>
+							<div>
+								<label htmlFor='email' className={labelClass}>
+									Email <span className='font-normal text-slate-500'>(необов&apos;язково)</span>
+								</label>
+								<input id='email' type='email' maxLength={96} autoComplete='email' value={email} onChange={e => setEmail(e.target.value)} className={inputClass} />
+							</div>
+						</div>
+						<p className='text-sm 3xl:text-lg text-slate-500'>Прізвище та ім&apos;я — як у паспорті: вони потрібні для отримання посилки.</p>
+					</Section>
+
+					<Section number={2} title='Доставка Новою Поштою'>
+						<div className='flex flex-wrap gap-4'>
+							{(
+								[
+									['department', 'У відділення або поштомат'],
+									['courier', "Кур'єром на адресу"],
+								] as const
+							).map(([method, label]) => (
+								<label
+									key={method}
+									className={cn(
+										'flex items-center gap-2 rounded-lg border px-4 py-2 cursor-pointer',
+										delivery === method && 'border-amber-400 bg-amber-50'
+									)}
+								>
+									<input type='radio' name='delivery' value={method} checked={delivery === method} onChange={() => setDelivery(method)} className='accent-amber-500' />
+									{label}
+								</label>
+							))}
+						</div>
+
+						<div>
+							<label htmlFor='city' className={labelClass}>
+								Місто *
+							</label>
+							<CityAutocomplete
+								value={city}
+								onChange={selected => {
+									setCity(selected);
+									setDepartment(null);
+								}}
+								inputClassName={inputClass}
+							/>
+						</div>
+
+						{city && delivery === 'department' && (
+							<div>
+								<label htmlFor='department' className={labelClass}>
+									Відділення *
+								</label>
+								<DepartmentPicker cityRef={city.ref} value={department} onChange={setDepartment} inputClassName={inputClass} />
+							</div>
+						)}
+
+						{city && delivery === 'courier' && (
+							<div>
+								<label htmlFor='address' className={labelClass}>
+									Адреса *
+								</label>
+								<input id='address' required maxLength={128} autoComplete='street-address' placeholder='Вулиця, будинок, квартира' value={address} onChange={e => setAddress(e.target.value)} className={inputClass} />
+							</div>
+						)}
+
+						<p className='text-sm 3xl:text-lg text-slate-500'>
+							Доставка — за тарифами Нової Пошти, оплачується при отриманні. Безкоштовно від {formatPrice(FREE_SHIPPING_FROM)}.
+							Відправляємо в будні; замовлення, оплачені до 10:00, — того ж дня.
+						</p>
+					</Section>
+
+					<Section number={3} title='Оплата'>
+						<label className='flex items-start gap-2 rounded-lg border border-amber-400 bg-amber-50 px-4 py-3'>
+							<input type='radio' checked readOnly className='mt-1 accent-amber-500' />
+							<span>
+								<span className='font-medium'>Переказ на рахунок ФОП</span>
+								<span className='block text-sm 3xl:text-lg text-slate-600'>
+									Реквізити й номер замовлення для призначення платежу покажемо після оформлення. Відправляємо після повної
+									оплати.
+								</span>
+							</span>
+						</label>
+					</Section>
+
+					<div>
+						<label htmlFor='comment' className={labelClass}>
+							Коментар до замовлення
+						</label>
+						<textarea id='comment' rows={3} maxLength={1000} value={comment} onChange={e => setComment(e.target.value)} className={inputClass} />
+					</div>
+
+					{/* Пастка для ботів: поле приховане від людей */}
+					<div aria-hidden='true' className='absolute -left-[9999px] w-px h-px overflow-hidden'>
+						<label htmlFor='website'>Не заповнюйте це поле</label>
+						<input id='website' tabIndex={-1} autoComplete='off' value={website} onChange={e => setWebsite(e.target.value)} />
+					</div>
+				</div>
+
+				{/* Підсумок */}
+				<aside className='rounded-xl shadow-md bg-cwhite p-4 3xl:p-8 grid gap-4 lg:sticky lg:top-40 3xl:top-64'>
+					<h2 className='text-lg 3xl:text-2xl font-semibold'>Ваше замовлення</h2>
+					<ul className='grid gap-3 max-h-96 overflow-y-auto'>
+						{partsInCart.map(item => (
+							<li key={item.id} className='grid grid-cols-[56px_1fr_auto] 3xl:grid-cols-[80px_1fr_auto] gap-3 items-center text-sm 3xl:text-lg'>
+								<Image src={item.image} alt='' width={80} height={80} className='rounded object-contain w-14 h-14 3xl:w-20 3xl:h-20' />
+								<span>
+									<span className='line-clamp-2'>{item.title}</span>
+									<span className='text-slate-500'>
+										{item.quantity} × {formatPrice(item.price)}
+									</span>
+								</span>
+								<span className='font-medium text-nowrap'>{formatPrice(item.quantity * item.price)}</span>
+							</li>
+						))}
+					</ul>
+					<div className='border-t pt-3 flex justify-between text-lg 3xl:text-2xl font-semibold'>
+						<span>Разом</span>
+						<span>{formatPrice(totalPrice)}</span>
+					</div>
+					{!canOrder && <p className='text-red-600'>Мінімальна сума замовлення — {formatPrice(MIN_ORDER_SUM)}</p>}
+					{error && (
+						<p role='alert' className='rounded-lg bg-red-50 border border-red-300 px-3 py-2 text-red-700'>
+							{error}
+						</p>
+					)}
+					<button
+						type='submit'
+						disabled={!canOrder || isSubmitting}
+						className='w-full rounded-lg bg-cyellow py-3 3xl:py-4 text-lg 3xl:text-2xl font-medium hover:bg-amber-500 disabled:bg-cgray disabled:cursor-not-allowed'
+					>
+						{isSubmitting ? 'Оформлюємо…' : 'Підтвердити замовлення'}
+					</button>
+					<p className='text-xs 3xl:text-base text-slate-500'>
+						Ціни й наявність перевіряються під час оформлення. Ми зателефонуємо, якщо щось зміниться.
+					</p>
+				</aside>
+			</form>
+		</div>
+	);
+};
+
+export default Checkout;

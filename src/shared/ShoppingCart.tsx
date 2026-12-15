@@ -1,5 +1,6 @@
 'use client';
 import Image from 'next/image';
+import Link from 'next/link';
 import Cart from '../../public/svg/cartt.svg';
 import CloseIcon from '../../public/svg/close.svg';
 import EmptyCart from '../../public/images/cartpicture.png';
@@ -8,7 +9,7 @@ import { usePopup } from '@/app/hooks/usePopup';
 import { SectionTitle } from './SectionTitle';
 import { QuantityInput } from './QuantityInput';
 import { useCart } from '@/app/providers/CartContext';
-import { MIN_ORDER_SUM } from '@/config';
+import { formatPrice, MIN_ORDER_SUM } from '@/config';
 
 export const ShoppingCart = () => {
 	const { partsInCart, totalPrice, removeFromCart, updateQuantity } = useCart();
@@ -81,18 +82,26 @@ export const ShoppingCart = () => {
 
 						<div className='3xl:text-xl'>
 							{!canOrder && <p className='text-red-600'>Мінімальна сума до замовлення {MIN_ORDER_SUM} грн</p>}
-							<p>Сума Вашого замовлення {totalPrice} грн</p>
+							<p>Сума Вашого замовлення {formatPrice(totalPrice)}</p>
 						</div>
 
-						<button
-							type='button'
-							disabled={!canOrder}
-							className={`text-cwhite w-full py-2 3xl:py-4 rounded-lg text-lg 3xl:text-2xl font-medium ${
-								canOrder ? 'bg-cyellow' : 'bg-cgray cursor-not-allowed'
-							}`}
-						>
-							Оформити замовлення
-						</button>
+						{canOrder ? (
+							<Link
+								href='/checkout'
+								onClick={closeCart}
+								className='block text-center text-cwhite w-full py-2 3xl:py-4 rounded-lg text-lg 3xl:text-2xl font-medium bg-cyellow hover:bg-amber-500'
+							>
+								Оформити замовлення
+							</Link>
+						) : (
+							<button
+								type='button'
+								disabled
+								className='text-cwhite w-full py-2 3xl:py-4 rounded-lg text-lg 3xl:text-2xl font-medium bg-cgray cursor-not-allowed'
+							>
+								Оформити замовлення
+							</button>
+						)}
 					</div>
 				</Popup>
 			)}
