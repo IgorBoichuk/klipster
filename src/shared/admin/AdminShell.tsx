@@ -6,16 +6,119 @@ import { cn } from '@/config';
 import { adminFetch, useAdminData } from './api';
 import type { AdminMe } from '@/types/admin';
 import { Spinner } from './ui';
+import { ORDERS_CHANGED_EVENT } from './OrderStatusSelect';
 
-const NAV = [
+interface NavItem {
+	href: string;
+	label: string;
+	exact?: boolean; // активний лише на цій адресі, не на вкладених
+	badge?: 'newOrders'; // лічильник біля назви
+	children?: NavItem[]; // пункт-група: розгортається, а не відкриває сторінку
+}
+
+const NAV: NavItem[] = [
+	{ href: '/admin/orders', label: 'Замовлення', badge: 'newOrders' },
 	{ href: '/admin/products', label: 'Товари' },
 	{ href: '/admin/categories', label: 'Категорії' },
 	{ href: '/admin/attributes', label: 'Характеристики' },
 	{ href: '/admin/import-export', label: 'Імпорт / експорт' },
-	{ href: '/admin/pages', label: 'Сторінки' },
-	{ href: '/admin/settings', label: 'Налаштування' },
-	{ href: '/admin/users', label: 'Користувачі' },
+	{
+		href: '/admin/settings',
+		label: 'Налаштування',
+		children: [
+			{ href: '/admin/settings', label: 'Загальні', exact: true },
+			{
+				href: '/admin/settings/shipping',
+				label: 'Поштові сервіси',
+				children: [
+					{ href: '/admin/settings/shipping/novaposhta', label: 'Нова Пошта' },
+					{ href: '/admin/settings/shipping/ukrposhta', label: 'Укрпошта' },
+				],
+			},
+			{ href: '/admin/pages', label: 'Сторінки' },
+			{ href: '/admin/users', label: 'Користувачі' },
+		],
+	},
 ];
+
+// Група активна, якщо активний будь-який її пункт (адреси пунктів можуть бути й поза /admin/settings)
+const isActive = (item: NavItem, pathname: string): boolean =>
+	item.children
+		? item.children.some(child => isActive(child, pathname))
+		: item.exact
+			? pathname === item.href
+			: pathname === item.href || pathname.startsWith(`${item.href}/`);
+
+/** Пункт меню; група розгортається кліком і відкрита, поки ви в її розділі */
+/** Кількість нових замовлень: раз на хвилину, при переходах і після зміни статусу */
+const useNewOrdersCount = (enabled: boolean, pathname: string) => {
+	const [count, setCount] = useState(0);
+	useEffect(() => {
+		if (!enabled) return;
+		let alive = true;
+		const load = () =>
+			adminFetch<{ new: number }>('GET', '/orders/counts')
+				.then(result => alive && setCount(result.new))
+				.catch(() => undefined);
+		load();
+		const timer = setInterval(load, 60_000);
+		window.addEventListener(ORDERS_CHANGED_EVENT, load);
+		return () => {
+			alive = false;
+			clearInterval(timer);
+			window.removeEventListener(ORDERS_CHANGED_EVENT, load);
+		};
+	}, [enabled, pathname]);
+	return count;
+};
+
+const NavEntry = ({ item, pathname, depth, onNavigate, newOrders }: { item: NavItem; pathname: string; depth: number; onNavigate: () => void; newOrders: number }) => {
+	const inside = isActive(item, pathname);
+	const [open, setOpen] = useState(inside);
+	useEffect(() => {
+		if (inside) setOpen(true);
+	}, [inside]);
+	const indent = depth === 0 ? 'px-3' : depth === 1 ? 'pl-7 pr-3' : 'pl-11 pr-3';
+	const size = depth === 0 ? '3xl:text-xl' : 'text-sm 3xl:text-lg';
+
+	if (item.children) {
+		return (
+			<div className='grid gap-1'>
+				<button
+					type='button'
+					onClick={() => setOpen(prev => !prev)}
+					aria-expanded={open}
+					className={cn('flex items-center justify-between rounded-lg py-2 text-left hover:bg-white/10', indent, size, inside && 'text-amber-300')}
+				>
+					{item.label}
+					<span aria-hidden='true' className={cn('text-xs transition-transform', open && 'rotate-90')}>
+						▶
+					</span>
+				</button>
+				{open && item.children.map(child => <NavEntry key={child.href + child.label} item={child} pathname={pathname} depth={depth + 1} onNavigate={onNavigate} newOrders={newOrders} />)}
+			</div>
+		);
+	}
+	return (
+		<Link
+			href={item.href}
+			onClick={onNavigate}
+			aria-current={inside ? 'page' : undefined}
+			className={cn('flex items-center justify-between gap-2 rounded-lg py-2 hover:bg-white/10', indent, size, inside && 'bg-white/15 text-amber-300')}
+		>
+			{item.label}
+			{item.badge === 'newOrders' && newOrders > 0 && (
+				<span
+					className='grid h-5 min-w-5 3xl:h-7 3xl:min-w-7 place-items-center rounded-full bg-amber-300 px-1.5 text-xs 3xl:text-base font-semibold text-cblack'
+					aria-label={`нових: ${newOrders}`}
+					title={`Нових замовлень: ${newOrders}`}
+				>
+					{newOrders > 99 ? '99+' : newOrders}
+				</span>
+			)}
+		</Link>
+	);
+};
 
 // Каркас адмінки: бокове меню + вміст. Сторінка входу — без меню
 export const AdminShell = ({ children }: { children: ReactNode }) => {
@@ -35,6 +138,7 @@ const SignedInShell = ({ pathname, children }: { pathname: string; children: Rea
 	const [menuOpen, setMenuOpen] = useState(false);
 	const { data: me } = useAdminData<AdminMe>('/me');
 	const mustChange = Boolean(me?.mustChangePassword);
+	const newOrders = useNewOrdersCount(Boolean(me) && !mustChange, pathname);
 
 	// Поки пароль після першого входу не змінено, доступна лише сторінка профілю
 	useEffect(() => {
@@ -73,22 +177,7 @@ const SignedInShell = ({ pathname, children }: { pathname: string; children: Rea
 							{me.name} <span className='text-white/50'>({me.login})</span>
 						</Link>
 					)}
-					{!mustChange && NAV.map(item => (
-						<Link
-							key={item.href}
-							href={item.href}
-							onClick={() => setMenuOpen(false)}
-							className={cn(
-								'rounded-lg px-3 py-2 3xl:text-xl hover:bg-white/10',
-								pathname.startsWith(item.href) && 'bg-white/15 text-amber-300'
-							)}
-						>
-							{item.label}
-						</Link>
-					))}
-					{!mustChange && <span className='px-3 pt-4 text-xs uppercase tracking-wide text-white/40'>Скоро</span>}
-					<span className='px-3 py-1 text-sm text-white/40'>Імпорт / експорт</span>
-					<span className='px-3 py-1 text-sm text-white/40'>Замовлення</span>
+					{!mustChange && NAV.map(item => <NavEntry key={item.href} item={item} pathname={pathname} depth={0} onNavigate={() => setMenuOpen(false)} newOrders={newOrders} />)}
 					<hr className='my-3 border-white/10' />
 					<Link href='/' target='_blank' className='rounded-lg px-3 py-2 text-sm text-white/70 hover:bg-white/10'>
 						Відкрити сайт ↗

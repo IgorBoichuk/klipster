@@ -72,6 +72,64 @@ const TABLES = [
 		PRIMARY KEY (profile_id)
 	) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`,
 
+	// Міста й відділення Нової Пошти — власна синхронізація з API (таблиці модуля OpenCart не чіпаємо)
+	`CREATE TABLE IF NOT EXISTS klip_np_city (
+		ref CHAR(36) NOT NULL,
+		name VARCHAR(150) NOT NULL,
+		area VARCHAR(100) NOT NULL DEFAULT '',
+		type VARCHAR(60) NOT NULL DEFAULT '',
+		synced_at DATETIME NOT NULL,
+		PRIMARY KEY (ref),
+		KEY name (name)
+	) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`,
+	`CREATE TABLE IF NOT EXISTS klip_np_warehouse (
+		ref CHAR(36) NOT NULL,
+		city_ref CHAR(36) NOT NULL,
+		number INT NOT NULL DEFAULT 0,
+		name VARCHAR(255) NOT NULL,
+		type_ref CHAR(36) NOT NULL DEFAULT '',
+		status VARCHAR(30) NOT NULL DEFAULT '',
+		synced_at DATETIME NOT NULL,
+		PRIMARY KEY (ref),
+		KEY city_ref (city_ref)
+	) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`,
+
+	// Доставка замовлення з ідентифікаторами служби (у oc_order лише назви) — потрібні для ЕН
+	`CREATE TABLE IF NOT EXISTS klip_order_delivery (
+		order_id INT NOT NULL,
+		carrier VARCHAR(20) NOT NULL,
+		service VARCHAR(20) NOT NULL,
+		city_ref VARCHAR(36) NOT NULL DEFAULT '',
+		city_name VARCHAR(150) NOT NULL DEFAULT '',
+		area VARCHAR(100) NOT NULL DEFAULT '',
+		warehouse_ref VARCHAR(36) NOT NULL DEFAULT '',
+		warehouse_name VARCHAR(255) NOT NULL DEFAULT '',
+		address VARCHAR(255) NOT NULL DEFAULT '',
+		postcode VARCHAR(10) NOT NULL DEFAULT '',
+		PRIMARY KEY (order_id)
+	) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`,
+
+	// Створені електронні накладні
+	`CREATE TABLE IF NOT EXISTS klip_order_shipment (
+		order_id INT NOT NULL,
+		carrier VARCHAR(20) NOT NULL,
+		number VARCHAR(40) NOT NULL,
+		ref VARCHAR(64) NOT NULL,
+		cost DECIMAL(10,2) NULL,
+		created_at DATETIME NOT NULL,
+		created_by VARCHAR(64) NOT NULL DEFAULT '',
+		PRIMARY KEY (order_id)
+	) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`,
+
+	// Останній стан доставки ЕН зі служби (відстеження)
+	`CREATE TABLE IF NOT EXISTS klip_shipment_tracking (
+		order_id INT NOT NULL,
+		status_code VARCHAR(30) NOT NULL DEFAULT '',
+		status_text VARCHAR(255) NOT NULL DEFAULT '',
+		checked_at DATETIME NOT NULL,
+		PRIMARY KEY (order_id)
+	) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`,
+
 	// Фото, завантажені імпортом за посиланням: повторний імпорт того ж прайсу не качає їх знову
 	`CREATE TABLE IF NOT EXISTS klip_image_source (
 		url_hash CHAR(64) NOT NULL,

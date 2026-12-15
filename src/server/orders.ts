@@ -11,6 +11,9 @@ import { decodeText } from './html';
 import { getShopSettings } from './settings';
 import { getCity, getDepartment } from './novaposhta';
 import { getSiteSettings } from './siteSettings';
+import { ensureSiteTables } from './schema';
+import { getPublicShipping } from './shipping/settings';
+import { getOrderStatusIds } from './admin/orderStatuses';
 import type { OrderRequest, OrderResult } from '@/types';
 
 const LANGUAGE_ID = 1;
@@ -45,8 +48,11 @@ interface ValidOrder {
 	lastname: string;
 	telephone: string;
 	email: string;
+	carrier: 'novaposhta' | 'ukrposhta';
 	delivery: 'department' | 'courier';
 	cityRef: string;
+	upCity: string;
+	upPostcode: string;
 	departmentRef: string;
 	address: string;
 	comment: string;
@@ -67,16 +73,23 @@ const validate = (body: Partial<OrderRequest>): ValidOrder => {
 	const email = text(body.email, 96);
 	if (email && !EMAIL_PATTERN.test(email)) throw new OrderError('Перевірте email');
 
-	const delivery = body.delivery === 'courier' ? 'courier' : body.delivery === 'department' ? 'department' : null;
+	const carrier = body.carrier === 'ukrposhta' ? 'ukrposhta' : 'novaposhta';
+	const delivery = carrier === 'ukrposhta' ? 'department' : body.delivery === 'courier' ? 'courier' : body.delivery === 'department' ? 'department' : null;
 	if (!delivery) throw new OrderError('Оберіть спосіб доставки');
 
-	const cityRef = text(body.cityRef, 36);
-	if (!cityRef) throw new OrderError('Оберіть місто');
-
-	const departmentRef = text(body.departmentRef, 36);
-	const address = text(body.address, 128);
-	if (delivery === 'department' && !departmentRef) throw new OrderError('Оберіть відділення Нової Пошти');
-	if (delivery === 'courier' && address.length < 5) throw new OrderError('Вкажіть адресу доставки: вулицю, будинок, квартиру');
+	const cityRef = carrier === 'novaposhta' ? text(body.cityRef, 36) : '';
+	const departmentRef = carrier === 'novaposhta' ? text(body.departmentRef, 36) : '';
+	const address = carrier === 'novaposhta' ? text(body.address, 128) : '';
+	const upCity = carrier === 'ukrposhta' ? text(body.upCity, 100) : '';
+	const upPostcode = carrier === 'ukrposhta' ? text(body.upPostcode, 10).replace(/\s/g, '') : '';
+	if (carrier === 'novaposhta') {
+		if (!cityRef) throw new OrderError('Оберіть місто');
+		if (delivery === 'department' && !departmentRef) throw new OrderError('Оберіть відділення Нової Пошти');
+		if (delivery === 'courier' && address.length < 5) throw new OrderError('Вкажіть адресу доставки: вулицю, будинок, квартиру');
+	} else {
+		if (upCity.length < 2) throw new OrderError('Вкажіть населений пункт');
+		if (!/^\d{5}$/.test(upPostcode)) throw new OrderError('Вкажіть індекс відділення Укрпошти — 5 цифр');
+	}
 
 	if (!Array.isArray(body.items) || body.items.length === 0) throw new OrderError('Кошик порожній');
 	if (body.items.length > MAX_ITEMS) throw new OrderError('Забагато товарів в одному замовленні');
@@ -93,7 +106,7 @@ const validate = (body: Partial<OrderRequest>): ValidOrder => {
 
 	const comment = typeof body.comment === 'string' ? body.comment.trim().slice(0, 1000) : '';
 
-	return { firstname, lastname, telephone, email, delivery, cityRef, departmentRef, address, comment, items };
+	return { firstname, lastname, telephone, email, carrier, delivery, cityRef, upCity, upPostcode, departmentRef, address, comment, items };
 };
 
 // ---------- товари з бази ----------
@@ -181,21 +194,45 @@ export const createOrder = async (body: Partial<OrderRequest>, meta: RequestMeta
 	const site = await getSiteSettings();
 	if (total < site.minOrderSum) throw new OrderError(`Мінімальна сума замовлення — ${site.minOrderSum} грн`);
 
-	const city = await getCity(order.cityRef);
-	if (!city) throw new OrderError('Місто не знайдено. Оберіть його зі списку.');
+	const available = await getPublicShipping();
+	if (!available[order.carrier]) throw new OrderError('Ця служба доставки зараз недоступна. Оберіть іншу.');
+	await ensureSiteTables();
 
+	// Дані доставки: для oc_order — назви, для klip_order_delivery — ще й ідентифікатори служби (потрібні для ЕН)
 	let shippingAddress = order.address;
-	if (order.delivery === 'department') {
-		const department = await getDepartment(order.departmentRef, city.ref);
-		if (!department) throw new OrderError('Відділення не знайдено. Оберіть його зі списку.');
-		shippingAddress = department.name.slice(0, 128);
+	let cityName: string;
+	let postcode = '';
+	let zone: { id: number; name: string };
+	let shippingMethod: string;
+	let shippingCode: string;
+	let deliveryRow: { service: string; cityRef: string; area: string; warehouseRef: string; warehouseName: string };
+	if (order.carrier === 'novaposhta') {
+		const city = await getCity(order.cityRef);
+		if (!city) throw new OrderError('Місто не знайдено. Оберіть його зі списку.');
+		let warehouseName = '';
+		if (order.delivery === 'department') {
+			const department = await getDepartment(order.departmentRef, city.ref);
+			if (!department) throw new OrderError('Відділення не знайдено. Оберіть його зі списку.');
+			warehouseName = department.name;
+			shippingAddress = department.name.slice(0, 128);
+		}
+		cityName = city.name.slice(0, 128);
+		zone = await findZone(city.name, city.area, settings.countryId, settings.zoneId);
+		shippingMethod = order.delivery === 'department' ? 'Нова Пошта: у відділення' : 'Нова Пошта: кур`єром';
+		shippingCode = order.delivery === 'department' ? 'novaposhta.department' : 'novaposhta.doors';
+		deliveryRow = { service: order.delivery === 'department' ? 'warehouse' : 'courier', cityRef: city.ref, area: city.area, warehouseRef: order.departmentRef, warehouseName };
+	} else {
+		cityName = order.upCity.slice(0, 128);
+		postcode = order.upPostcode;
+		shippingAddress = `Відділення Укрпошти ${postcode}`;
+		zone = { id: settings.zoneId, name: '' };
+		shippingMethod = 'Укрпошта: у відділення';
+		shippingCode = 'ukrposhta.warehouse';
+		deliveryRow = { service: 'warehouse', cityRef: '', area: '', warehouseRef: '', warehouseName: '' };
 	}
-
-	const zone = await findZone(city.name, city.area, settings.countryId, settings.zoneId);
-	const shippingMethod = order.delivery === 'department' ? 'Доставка у відділення' : 'Доставка кур`єром';
-	const shippingCode = order.delivery === 'department' ? 'novaposhta.department' : 'novaposhta.doors';
 	const paymentMethod = 'Оплата на рахунок ФОП';
-	const cityName = city.name.slice(0, 128);
+	// Нове замовлення — статус «Нове» з адмінки сайту
+	const newStatusId = (await getOrderStatusIds()).new;
 
 	return prisma.$transaction(
 		async tx => {
@@ -209,15 +246,15 @@ export const createOrder = async (body: Partial<OrderRequest>, meta: RequestMeta
 					telephone = ${order.telephone}, fax = '', custom_field = '[]',
 					payment_firstname = ${order.firstname}, payment_lastname = ${order.lastname}, payment_company = '',
 					payment_address_1 = ${shippingAddress}, payment_address_2 = '', payment_city = ${cityName},
-					payment_postcode = '', payment_country = 'Україна', payment_country_id = ${settings.countryId},
+					payment_postcode = ${postcode}, payment_country = 'Україна', payment_country_id = ${settings.countryId},
 					payment_zone = ${zone.name}, payment_zone_id = ${zone.id}, payment_address_format = '',
 					payment_custom_field = '[]', payment_method = ${paymentMethod}, payment_code = 'bank_transfer',
 					shipping_firstname = ${order.firstname}, shipping_lastname = ${order.lastname}, shipping_company = '',
 					shipping_address_1 = ${shippingAddress}, shipping_address_2 = '', shipping_city = ${cityName},
-					shipping_postcode = '', shipping_country = 'Україна', shipping_country_id = ${settings.countryId},
+					shipping_postcode = ${postcode}, shipping_country = 'Україна', shipping_country_id = ${settings.countryId},
 					shipping_zone = ${zone.name}, shipping_zone_id = ${zone.id}, shipping_address_format = '',
 					shipping_custom_field = '[]', shipping_method = ${shippingMethod}, shipping_code = ${shippingCode},
-					comment = ${order.comment}, total = ${total}, order_status_id = ${settings.orderStatusId},
+					comment = ${order.comment}, total = ${total}, order_status_id = ${newStatusId},
 					affiliate_id = 0, commission = 0, marketing_id = 0, tracking = '',
 					language_id = ${LANGUAGE_ID}, currency_id = ${CURRENCY_ID}, currency_code = ${settings.currencyCode},
 					currency_value = 1, ip = ${meta.ip}, forwarded_ip = ${meta.forwardedIp},
@@ -229,6 +266,11 @@ export const createOrder = async (body: Partial<OrderRequest>, meta: RequestMeta
 			const subtracted: Array<{ id: number; quantity: number }> = [];
 
 			try {
+				await tx.$executeRaw`
+					INSERT INTO klip_order_delivery (order_id, carrier, service, city_ref, city_name, area, warehouse_ref, warehouse_name, address, postcode)
+					VALUES (${orderId}, ${order.carrier}, ${deliveryRow.service}, ${deliveryRow.cityRef}, ${cityName}, ${deliveryRow.area},
+						${deliveryRow.warehouseRef}, ${deliveryRow.warehouseName.slice(0, 255)}, ${order.address}, ${postcode})`;
+
 				for (const { product, quantity, total: lineTotal } of lines) {
 					await tx.$executeRaw`
 						INSERT INTO oc_order_product SET order_id = ${orderId}, product_id = ${product.id},
@@ -242,7 +284,7 @@ export const createOrder = async (body: Partial<OrderRequest>, meta: RequestMeta
 						(${orderId}, 'total', 'Всього до сплати', ${total}, 9)`;
 
 				await tx.$executeRaw`
-					INSERT INTO oc_order_history SET order_id = ${orderId}, order_status_id = ${settings.orderStatusId},
+					INSERT INTO oc_order_history SET order_id = ${orderId}, order_status_id = ${newStatusId},
 						notify = 0, comment = ${`Замовлення з сайту ${site.companyName}. Оплата на рахунок ФОП.`}, date_added = NOW()`;
 
 				// Списуємо залишки, як це робить OpenCart для нового замовлення.
@@ -264,6 +306,7 @@ export const createOrder = async (body: Partial<OrderRequest>, meta: RequestMeta
 				for (const item of subtracted) {
 					await tx.$executeRaw`UPDATE oc_product SET quantity = quantity + ${item.quantity} WHERE product_id = ${item.id}`;
 				}
+				await tx.$executeRaw`DELETE FROM klip_order_delivery WHERE order_id = ${orderId}`;
 				await tx.$executeRaw`DELETE FROM oc_order_product WHERE order_id = ${orderId}`;
 				await tx.$executeRaw`DELETE FROM oc_order_total WHERE order_id = ${orderId}`;
 				await tx.$executeRaw`DELETE FROM oc_order_history WHERE order_id = ${orderId}`;

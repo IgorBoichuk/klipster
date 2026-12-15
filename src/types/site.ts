@@ -29,6 +29,7 @@ export interface MenuItem {
 export interface PublicSite {
 	settings: SiteSettings;
 	menu: MenuItem[];
+	shipping: { novaposhta: boolean; ukrposhta: boolean }; // служби доставки, доступні покупцям
 }
 
 export interface SitePage {

@@ -96,13 +96,18 @@ export interface NpDepartment {
 
 export type DeliveryMethod = 'department' | 'courier';
 
+export type CarrierChoice = 'novaposhta' | 'ukrposhta';
+
 export interface OrderRequest {
 	firstname: string;
 	lastname: string;
 	telephone: string;
 	email?: string;
+	carrier?: CarrierChoice; // без поля — Нова Пошта (як раніше)
 	delivery: DeliveryMethod;
-	cityRef: string;
+	cityRef: string; // Нова Пошта
+	upCity?: string; // Укрпошта: населений пункт
+	upPostcode?: string; // Укрпошта: індекс відділення
 	departmentRef?: string; // для доставки у відділення
 	address?: string; // для кур'єра: вулиця, будинок, квартира
 	comment?: string;

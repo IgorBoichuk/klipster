@@ -6,6 +6,7 @@ import { Footer } from '@/shared/components/Footer';
 import { PopupProvider } from './providers/PopupProvider';
 import { CartProvider } from './providers/CartContext';
 import { SiteProvider } from './providers/SiteProvider';
+import { getPublicShipping } from '@/server/shipping/settings';
 import { ReviewedGoods } from '@/shared/ReviewedGoods';
 import { SiteFrame } from '@/shared/SiteFrame';
 import { getBaseUrl, getSiteSettings } from '@/server/siteSettings';
@@ -37,12 +38,12 @@ export default async function RootLayout({
 }: Readonly<{
 	children: React.ReactNode;
 }>) {
-	const [settings, menu] = await Promise.all([getSiteSettings(), getMenu()]);
+	const [settings, menu, shipping] = await Promise.all([getSiteSettings(), getMenu(), getPublicShipping()]);
 
 	return (
 		<html lang='uk' className={lora.variable}>
 			<body className='font-sans flex flex-col min-h-screen'>
-				<SiteProvider site={{ settings, menu }}>
+				<SiteProvider site={{ settings, menu, shipping }}>
 					<CartProvider>
 						<PopupProvider>
 							<SiteFrame header={<Header />} footer={<Footer />} after={<ReviewedGoods title='Ви переглядали' />}>
