@@ -9,6 +9,7 @@ const ALLOWED_TYPES: Record<string, string> = {
 	'image/png': 'png',
 	'image/jpeg': 'jpg',
 	'image/webp': 'webp',
+	'image/avif': 'avif',
 	'image/svg+xml': 'svg',
 	'image/gif': 'gif',
 	'image/x-icon': 'ico',
@@ -17,7 +18,7 @@ const ALLOWED_TYPES: Record<string, string> = {
 export const saveUpload = async (body: Record<string, unknown>): Promise<{ id: number; url: string }> => {
 	const mime = typeof body.type === 'string' ? body.type : '';
 	const extension = ALLOWED_TYPES[mime];
-	if (!extension) throw new AdminError('Підтримуються зображення PNG, JPG, WEBP, SVG, GIF, ICO');
+	if (!extension) throw new AdminError('Підтримуються зображення PNG, JPG, WEBP, AVIF, SVG, GIF, ICO');
 	const data = Buffer.from(typeof body.data === 'string' ? body.data : '', 'base64');
 	if (!data.length) throw new AdminError('Файл порожній');
 	if (data.length > MAX_UPLOAD_BYTES) throw new AdminError('Файл завеликий (максимум 2 МБ)');

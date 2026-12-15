@@ -192,6 +192,7 @@ const AdminProductEdit = () => {
 							image={form.image}
 							images={form.images}
 							onChange={(image, images) => setForm(prev => (prev ? { ...prev, image, images } : prev))}
+							categoryId={form.mainCategoryId ?? form.categoryIds[0] ?? null}
 						/>
 					</Card>
 
