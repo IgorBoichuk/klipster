@@ -13,6 +13,8 @@ export interface CartItem {
 
 interface CartContextType {
 	partsInCart: CartItem[];
+	// true після того, як кошик прочитано з localStorage
+	isReady: boolean;
 	totalPrice: number;
 	addToCart: (item: CartItem) => void;
 	removeFromCart: (id: number) => void;
@@ -36,11 +38,13 @@ const readStoredCart = (): CartItem[] => {
 export const CartProvider = ({ children }: { children: ReactNode }) => {
 	const [partsInCart, setPartsInCart] = useState<CartItem[]>([]);
 	const isLoaded = useRef(false);
+	const [isReady, setIsReady] = useState(false);
 
 	// Кошик читаємо після монтування, щоб серверна і клієнтська розмітка збігались
 	useEffect(() => {
 		setPartsInCart(readStoredCart());
 		isLoaded.current = true;
+		setIsReady(true);
 	}, []);
 
 	useEffect(() => {
@@ -76,8 +80,8 @@ export const CartProvider = ({ children }: { children: ReactNode }) => {
 	);
 
 	const value = useMemo(
-		() => ({ partsInCart, totalPrice, addToCart, removeFromCart, clearCart, updateQuantity }),
-		[partsInCart, totalPrice, addToCart, removeFromCart, clearCart, updateQuantity]
+		() => ({ partsInCart, isReady, totalPrice, addToCart, removeFromCart, clearCart, updateQuantity }),
+		[partsInCart, isReady, totalPrice, addToCart, removeFromCart, clearCart, updateQuantity]
 	);
 
 	return <CartContext.Provider value={value}>{children}</CartContext.Provider>;

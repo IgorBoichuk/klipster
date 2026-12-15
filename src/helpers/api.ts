@@ -1,5 +1,16 @@
 import axios from 'axios';
-import type { ActiveFilters, Category, CategoryPage, ProductDetails, ProductsPage, ProductSummary } from '@/types';
+import type {
+	ActiveFilters,
+	Category,
+	CategoryPage,
+	NpCity,
+	NpDepartment,
+	OrderRequest,
+	OrderResult,
+	ProductDetails,
+	ProductsPage,
+	ProductSummary,
+} from '@/types';
 
 interface ErrorResponse {
 	error?: string;
@@ -57,3 +68,19 @@ export const searchProducts = (query: string, page: number, pageSize: number, si
 
 export const fetchRecommended = (limit: number, signal?: AbortSignal) =>
 	get<ProductSummary[]>('/api/getRecommended', { limit }, 'Не вдалося завантажити рекомендації', signal);
+
+// ---------- оформлення замовлення ----------
+
+export const searchNpCities = (query: string, signal?: AbortSignal) =>
+	get<NpCity[]>('/api/np/cities', { query }, 'Не вдалося завантажити міста', signal);
+
+export const fetchNpDepartments = (city: string, postomats: boolean, signal?: AbortSignal) =>
+	get<NpDepartment[]>('/api/np/departments', { city, postomats: postomats ? 1 : 0 }, 'Не вдалося завантажити відділення', signal);
+
+export const createOrder = async (order: OrderRequest): Promise<OrderResult> => {
+	try {
+		return (await http.post<OrderResult>('/api/orders', order)).data;
+	} catch (error) {
+		throw toError(error, 'Не вдалося оформити замовлення');
+	}
+};

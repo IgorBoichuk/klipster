@@ -1,0 +1,289 @@
+/**
+ * Оформлення замовлення: запис у таблиці OpenCart (oc_order, oc_order_product, oc_order_total, oc_order_history),
+ * щоб замовлення з'являлися в адмінці магазину поруч з іншими.
+ *
+ * Таблиці OpenCart — MyISAM, транзакцій там немає. Тому записуємо по черзі,
+ * а при помилці видаляємо вже записане й повертаємо списані залишки.
+ */
+import { Prisma } from '@prisma/client';
+import prisma from '../../prisma/lib/prisma';
+import { decodeText } from './html';
+import { getShopSettings } from './settings';
+import { getCity, getDepartment } from './novaposhta';
+import { MIN_ORDER_SUM } from '@/config';
+import type { OrderRequest, OrderResult } from '@/types';
+
+const LANGUAGE_ID = 1;
+const STORE_ID = 0;
+const STORE_NAME = 'Klipster'; // так замовлення з нового сайту видно в адмінці
+const CURRENCY_ID = 1; // UAH
+const MAX_ITEMS = 100;
+const MAX_QUANTITY = 999;
+
+export class OrderError extends Error {
+	constructor(message: string, public status = 400) {
+		super(message);
+	}
+}
+
+// ---------- перевірка даних форми ----------
+
+const text = (value: unknown, max: number) => (typeof value === 'string' ? value.trim().replace(/\s+/g, ' ').slice(0, max) : '');
+
+// "+38 (093) 039-26-56", "0930392656", "380930392656" → "+380930392656"
+export const normalizePhone = (value: unknown): string | null => {
+	const digits = typeof value === 'string' ? value.replace(/\D/g, '') : '';
+	if (/^380\d{9}$/.test(digits)) return `+${digits}`;
+	if (/^0\d{9}$/.test(digits)) return `+38${digits}`;
+	return null;
+};
+
+const NAME_PATTERN = /^[\p{L}][\p{L}' ʼ’-]*$/u;
+const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+
+interface ValidOrder {
+	firstname: string;
+	lastname: string;
+	telephone: string;
+	email: string;
+	delivery: 'department' | 'courier';
+	cityRef: string;
+	departmentRef: string;
+	address: string;
+	comment: string;
+	items: Map<number, number>; // id → кількість
+}
+
+const validate = (body: Partial<OrderRequest>): ValidOrder => {
+	if (body.website) throw new OrderError('Не вдалося оформити замовлення'); // пастка для ботів
+
+	const firstname = text(body.firstname, 32);
+	const lastname = text(body.lastname, 32);
+	if (!NAME_PATTERN.test(firstname)) throw new OrderError("Вкажіть ім'я");
+	if (!NAME_PATTERN.test(lastname)) throw new OrderError('Вкажіть прізвище');
+
+	const telephone = normalizePhone(body.telephone);
+	if (!telephone) throw new OrderError('Вкажіть номер телефону у форматі +380XXXXXXXXX');
+
+	const email = text(body.email, 96);
+	if (email && !EMAIL_PATTERN.test(email)) throw new OrderError('Перевірте email');
+
+	const delivery = body.delivery === 'courier' ? 'courier' : body.delivery === 'department' ? 'department' : null;
+	if (!delivery) throw new OrderError('Оберіть спосіб доставки');
+
+	const cityRef = text(body.cityRef, 36);
+	if (!cityRef) throw new OrderError('Оберіть місто');
+
+	const departmentRef = text(body.departmentRef, 36);
+	const address = text(body.address, 128);
+	if (delivery === 'department' && !departmentRef) throw new OrderError('Оберіть відділення Нової Пошти');
+	if (delivery === 'courier' && address.length < 5) throw new OrderError('Вкажіть адресу доставки: вулицю, будинок, квартиру');
+
+	if (!Array.isArray(body.items) || body.items.length === 0) throw new OrderError('Кошик порожній');
+	if (body.items.length > MAX_ITEMS) throw new OrderError('Забагато товарів в одному замовленні');
+
+	const items = new Map<number, number>();
+	for (const item of body.items) {
+		const id = Number(item?.id);
+		const quantity = Number(item?.quantity);
+		if (!Number.isInteger(id) || id < 1 || !Number.isInteger(quantity) || quantity < 1) {
+			throw new OrderError('Некоректний товар у кошику');
+		}
+		items.set(id, Math.min((items.get(id) ?? 0) + quantity, MAX_QUANTITY));
+	}
+
+	const comment = typeof body.comment === 'string' ? body.comment.trim().slice(0, 1000) : '';
+
+	return { firstname, lastname, telephone, email, delivery, cityRef, departmentRef, address, comment, items };
+};
+
+// ---------- товари з бази ----------
+
+interface DbProduct {
+	id: number;
+	name: string;
+	model: string;
+	sku: string;
+	price: number;
+	quantity: number;
+	minimum: number;
+	subtract: boolean;
+}
+
+const loadProducts = async (ids: number[]): Promise<Map<number, DbProduct>> => {
+	const rows = await prisma.$queryRaw<
+		Array<{ id: number; name: string; model: string; sku: string; price: Prisma.Decimal; quantity: number; minimum: number; subtract: number | boolean }>
+	>`
+		SELECT p.product_id AS id, pd.name, p.model, p.sku, p.price, p.quantity, p.minimum, p.subtract
+		FROM oc_product p
+		JOIN oc_product_description pd ON pd.product_id = p.product_id AND pd.language_id = ${LANGUAGE_ID}
+		WHERE p.product_id IN (${Prisma.join(ids)}) AND p.status = 1`;
+
+	return new Map(
+		rows.map(row => [
+			Number(row.id),
+			{
+				id: Number(row.id),
+				name: decodeText(row.name),
+				model: decodeText(row.model),
+				sku: row.sku.trim(),
+				price: Number(row.price),
+				quantity: Number(row.quantity),
+				minimum: Math.max(1, Number(row.minimum)),
+				subtract: Boolean(Number(row.subtract)),
+			},
+		])
+	);
+};
+
+// Область НП → зона OpenCart: «Київська» → «Київська область», місто Київ — окрема зона
+const findZone = async (cityName: string, area: string, countryId: number, fallbackId: number) => {
+	const name = cityName === 'Київ' ? 'Київ' : `${area} область`;
+	const rows = await prisma.$queryRaw<Array<{ id: number; name: string }>>`
+		SELECT zone_id AS id, name FROM oc_zone WHERE country_id = ${countryId} AND name = ${name} LIMIT 1`;
+	return rows[0] ? { id: Number(rows[0].id), name: rows[0].name } : { id: fallbackId, name };
+};
+
+// ---------- створення замовлення ----------
+
+export interface RequestMeta {
+	ip: string;
+	forwardedIp: string;
+	userAgent: string;
+	acceptLanguage: string;
+	storeUrl: string;
+}
+
+export const createOrder = async (body: Partial<OrderRequest>, meta: RequestMeta): Promise<OrderResult> => {
+	const order = validate(body);
+	const settings = await getShopSettings();
+
+	// Ціни, назви й наявність — тільки з бази, не з браузера
+	const products = await loadProducts([...order.items.keys()]);
+	const lines = [...order.items.entries()].map(([id, quantity]) => {
+		const product = products.get(id);
+		if (!product) throw new OrderError('Деякі товари з кошика більше не продаються. Оновіть кошик.', 409);
+		if (product.price <= 0) throw new OrderError(`Ціну товару «${product.name}» уточнюйте у менеджера`, 409);
+		if (quantity < product.minimum) {
+			throw new OrderError(`Мінімальна кількість для «${product.name}» — ${product.minimum} шт.`, 409);
+		}
+		if (!settings.stockCheckout && product.quantity < quantity) {
+			throw new OrderError(
+				product.quantity > 0
+					? `Товару «${product.name}» на складі менше, ніж ${quantity} шт. Зменште кількість.`
+					: `Товару «${product.name}» немає в наявності. Видаліть його з кошика.`,
+				409
+			);
+		}
+		return { product, quantity, total: product.price * quantity };
+	});
+
+	const total = lines.reduce((sum, line) => sum + line.total, 0);
+	if (total < MIN_ORDER_SUM) throw new OrderError(`Мінімальна сума замовлення — ${MIN_ORDER_SUM} грн`);
+
+	const city = await getCity(order.cityRef);
+	if (!city) throw new OrderError('Місто не знайдено. Оберіть його зі списку.');
+
+	let shippingAddress = order.address;
+	if (order.delivery === 'department') {
+		const department = await getDepartment(order.departmentRef, city.ref);
+		if (!department) throw new OrderError('Відділення не знайдено. Оберіть його зі списку.');
+		shippingAddress = department.name.slice(0, 128);
+	}
+
+	const zone = await findZone(city.name, city.area, settings.countryId, settings.zoneId);
+	const shippingMethod = order.delivery === 'department' ? 'Доставка у відділення' : 'Доставка кур`єром';
+	const shippingCode = order.delivery === 'department' ? 'novaposhta.department' : 'novaposhta.doors';
+	const paymentMethod = 'Оплата на рахунок ФОП';
+	const cityName = city.name.slice(0, 128);
+
+	return prisma.$transaction(
+		async tx => {
+			// Взаємодія в межах $transaction гарантує одне з'єднання — потрібно для LAST_INSERT_ID()
+			await tx.$executeRaw`
+				INSERT INTO oc_order SET
+					invoice_no = 0, invoice_prefix = ${settings.invoicePrefix}, novaposhta_cn_number = '', novaposhta_cn_ref = '',
+					store_id = ${STORE_ID}, store_name = ${STORE_NAME}, store_url = ${meta.storeUrl},
+					customer_id = 0, customer_group_id = ${settings.customerGroupId},
+					firstname = ${order.firstname}, lastname = ${order.lastname}, email = ${order.email},
+					telephone = ${order.telephone}, fax = '', custom_field = '[]',
+					payment_firstname = ${order.firstname}, payment_lastname = ${order.lastname}, payment_company = '',
+					payment_address_1 = ${shippingAddress}, payment_address_2 = '', payment_city = ${cityName},
+					payment_postcode = '', payment_country = 'Україна', payment_country_id = ${settings.countryId},
+					payment_zone = ${zone.name}, payment_zone_id = ${zone.id}, payment_address_format = '',
+					payment_custom_field = '[]', payment_method = ${paymentMethod}, payment_code = 'bank_transfer',
+					shipping_firstname = ${order.firstname}, shipping_lastname = ${order.lastname}, shipping_company = '',
+					shipping_address_1 = ${shippingAddress}, shipping_address_2 = '', shipping_city = ${cityName},
+					shipping_postcode = '', shipping_country = 'Україна', shipping_country_id = ${settings.countryId},
+					shipping_zone = ${zone.name}, shipping_zone_id = ${zone.id}, shipping_address_format = '',
+					shipping_custom_field = '[]', shipping_method = ${shippingMethod}, shipping_code = ${shippingCode},
+					comment = ${order.comment}, total = ${total}, order_status_id = ${settings.orderStatusId},
+					affiliate_id = 0, commission = 0, marketing_id = 0, tracking = '',
+					language_id = ${LANGUAGE_ID}, currency_id = ${CURRENCY_ID}, currency_code = ${settings.currencyCode},
+					currency_value = 1, ip = ${meta.ip}, forwarded_ip = ${meta.forwardedIp},
+					user_agent = ${meta.userAgent}, accept_language = ${meta.acceptLanguage},
+					date_added = NOW(), date_modified = NOW()`;
+
+			const [{ id }] = await tx.$queryRaw<Array<{ id: bigint }>>`SELECT LAST_INSERT_ID() AS id`;
+			const orderId = Number(id);
+			const subtracted: Array<{ id: number; quantity: number }> = [];
+
+			try {
+				for (const { product, quantity, total: lineTotal } of lines) {
+					await tx.$executeRaw`
+						INSERT INTO oc_order_product SET order_id = ${orderId}, product_id = ${product.id},
+							name = ${product.name.slice(0, 255)}, model = ${product.model.slice(0, 64)}, quantity = ${quantity},
+							price = ${product.price}, total = ${lineTotal}, tax = 0, reward = 0`;
+				}
+
+				await tx.$executeRaw`
+					INSERT INTO oc_order_total (order_id, code, title, value, sort_order) VALUES
+						(${orderId}, 'sub_total', 'Разом', ${total}, 1),
+						(${orderId}, 'total', 'Всього до сплати', ${total}, 9)`;
+
+				await tx.$executeRaw`
+					INSERT INTO oc_order_history SET order_id = ${orderId}, order_status_id = ${settings.orderStatusId},
+						notify = 0, comment = 'Замовлення з сайту Klipster. Оплата на рахунок ФОП.', date_added = NOW()`;
+
+				// Списуємо залишки, як це робить OpenCart для нового замовлення.
+				// Умова в UPDATE захищає від продажу більшого, ніж є, якщо два покупці замовляють одночасно.
+				for (const { product, quantity } of lines) {
+					if (!product.subtract) continue;
+					const updated = settings.stockCheckout
+						? await tx.$executeRaw`UPDATE oc_product SET quantity = quantity - ${quantity} WHERE product_id = ${product.id}`
+						: await tx.$executeRaw`
+							UPDATE oc_product SET quantity = quantity - ${quantity}
+							WHERE product_id = ${product.id} AND quantity >= ${quantity}`;
+					if (updated === 0) {
+						throw new OrderError(`Товар «${product.name}» щойно закінчився. Оновіть кошик.`, 409);
+					}
+					subtracted.push({ id: product.id, quantity });
+				}
+			} catch (error) {
+				// MyISAM не відкочує зміни сам — прибираємо частково записане замовлення
+				for (const item of subtracted) {
+					await tx.$executeRaw`UPDATE oc_product SET quantity = quantity + ${item.quantity} WHERE product_id = ${item.id}`;
+				}
+				await tx.$executeRaw`DELETE FROM oc_order_product WHERE order_id = ${orderId}`;
+				await tx.$executeRaw`DELETE FROM oc_order_total WHERE order_id = ${orderId}`;
+				await tx.$executeRaw`DELETE FROM oc_order_history WHERE order_id = ${orderId}`;
+				await tx.$executeRaw`DELETE FROM oc_order WHERE order_id = ${orderId}`;
+				throw error;
+			}
+
+			return {
+				orderId,
+				total,
+				items: lines.map(({ product, quantity, total: lineTotal }) => ({
+					id: product.id,
+					name: product.name,
+					sku: product.sku,
+					quantity,
+					price: product.price,
+					total: lineTotal,
+				})),
+			};
+		},
+		{ timeout: 20000, maxWait: 10000 }
+	);
+};

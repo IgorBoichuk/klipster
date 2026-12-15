@@ -1,5 +1,6 @@
 import { SectionTitle } from '@/shared/SectionTitle';
-import React from 'react';
+import { Requisites } from '@/shared/Requisites';
+import { FREE_SHIPPING_FROM } from '@/config';
 
 const Delivery = () => {
 	return (
@@ -18,14 +19,13 @@ const Delivery = () => {
 			</p>
 			<p className='p-1'>
 				Усі тарифи згідно з умовами доставки поштового оператора. Нова Пошта. Безкоштовно при вартості замовлення від
-				1000 грн.
+				{FREE_SHIPPING_FROM} грн.
 			</p>
 			<p className='font-bold'>Способи оплати:</p>
 			<p className='p-1'>Оплата на рахунок. Оплата по реквізитах для фізичних та юридичних осіб Реквізити на оплату:</p>
-			<p className='p-1'>Отримувач ФОП &quot;БОЙЧУК Т.О.&quot;</p>
-			<p className='p-1'>IBAN UA483052990000026004025026659</p>
-			<p className='p-1'>РНОКПП/ЄДРПОУ 3158800560</p>
-			<p className='p-1 font-bold'>Призначення платежу: За автотовари</p>
+			<div className='p-1'>
+				<Requisites purpose='За автотовари (або «Оплата замовлення №…» — номер буде після оформлення)' />
+			</div>
 			<p className='p-1'>Після оплати по реквізитам обов&apos;язково скинути скрін оплати на вайбер.</p>
 		</div>
 	);

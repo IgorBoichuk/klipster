@@ -8,6 +8,7 @@
 import { Prisma } from '@prisma/client';
 import prisma from '../../prisma/lib/prisma';
 import { decodeText, descriptionToHtml } from './html';
+import { getShopSettings, isOrderable, type ShopSettings } from './settings';
 import { safeDecode } from '@/config';
 import type {
 	ActiveFilters,
@@ -23,7 +24,6 @@ import type {
 
 const LANGUAGE_ID = 1; // Українська — єдина мова в магазині
 const STORE_ID = 0;
-const OUT_OF_STOCK_STATUS_ID = 5; // «Немає в наявності» — такий товар не можна замовити
 const HIDDEN_ATTRIBUTE_GROUP_IDS = [12]; // «Технічний параметр»: prom id, RZ ID, epic_id
 const CACHE_TTL = 10 * 60 * 1000;
 export const MAX_PAGE_SIZE = 100;
@@ -207,7 +207,8 @@ const splitValues = (text: string) =>
 const getProductIndex = cached(async (): Promise<ProductIndex> => {
 	const filterAttributeIds = FILTERS.map(filter => filter.attributeId);
 
-	const [products, links, attributes] = await Promise.all([
+	const [settings, products, links, attributes] = await Promise.all([
+		getShopSettings(),
 		prisma.$queryRaw<
 			Array<{ id: number; sku: string; model: string; quantity: number; stockStatusId: number; sortOrder: number; name: string }>
 		>`
@@ -277,7 +278,7 @@ const getProductIndex = cached(async (): Promise<ProductIndex> => {
 				product: {
 					id,
 					categoryIds: categoriesByProduct.get(id) ?? [],
-					orderable: toNumber(row.quantity) > 0 || toNumber(row.stockStatusId) !== OUT_OF_STOCK_STATUS_ID,
+					orderable: isOrderable(toNumber(row.quantity), toNumber(row.stockStatusId), settings),
 					sku: row.sku.trim(),
 					searchText: `${name} ${row.sku} ${row.model}`.toLowerCase(),
 					attrs: attrsByProduct.get(id) ?? {},
@@ -309,7 +310,7 @@ interface ProductRow {
 	keyword: string | null;
 }
 
-const toSummary = (row: ProductRow, categorySlug: string): ProductSummary => {
+const toSummary = (row: ProductRow, categorySlug: string, settings: ShopSettings): ProductSummary => {
 	const id = toNumber(row.id);
 	const inStock = toNumber(row.quantity) > 0;
 	return {
@@ -318,7 +319,7 @@ const toSummary = (row: ProductRow, categorySlug: string): ProductSummary => {
 		sku: row.sku.trim(),
 		price: toNumber(row.price),
 		image: imageUrl(row.image),
-		inStock: inStock || toNumber(row.stockStatusId) !== OUT_OF_STOCK_STATUS_ID,
+		inStock: isOrderable(toNumber(row.quantity), toNumber(row.stockStatusId), settings),
 		// Як в OpenCart: якщо товар є на складі — «В наявності», інакше — статус із адмінки
 		stockStatus: inStock ? 'В наявності' : row.stockStatus || 'Немає в наявності',
 		url: `/categories/${encodeURIComponent(categorySlug)}/${encodeURIComponent(productSlug(row.keyword, id))}`,
@@ -333,9 +334,10 @@ const productCategorySlug = (tree: CategoryTree, index: ProductIndex, productId:
 /** Дочитує з бази товари за id і повертає їх у тому ж порядку */
 const loadSummaries = async (ids: number[]): Promise<ProductSummary[]> => {
 	if (ids.length === 0) return [];
-	const [tree, index, rows] = await Promise.all([
+	const [tree, index, settings, rows] = await Promise.all([
 		getCategoryTree(),
 		getProductIndex(),
+		getShopSettings(),
 		prisma.$queryRaw<ProductRow[]>`
 			SELECT p.product_id AS id, p.sku, p.price, p.quantity, p.image, p.stock_status_id AS stockStatusId,
 				pd.name, ss.name AS stockStatus, su.keyword
@@ -350,7 +352,7 @@ const loadSummaries = async (ids: number[]): Promise<ProductSummary[]> => {
 	return ids
 		.map(id => byId.get(id))
 		.filter((row): row is ProductRow => Boolean(row))
-		.map(row => toSummary(row, productCategorySlug(tree, index, toNumber(row.id))));
+		.map(row => toSummary(row, productCategorySlug(tree, index, toNumber(row.id)), settings));
 };
 
 const paginate = async (ids: number[], page: number, pageSize: number): Promise<ProductsPage> => {
@@ -468,9 +470,10 @@ export const getRecommendedProducts = async (limit: number): Promise<ProductSumm
 };
 
 export const getProduct = async (id: number): Promise<ProductDetails | null> => {
-	const [tree, index, rows, images, attributes] = await Promise.all([
+	const [tree, index, settings, rows, images, attributes] = await Promise.all([
 		getCategoryTree(),
 		getProductIndex(),
+		getShopSettings(),
 		prisma.$queryRaw<Array<ProductRow & { model: string; description: string; manufacturer: string | null }>>`
 			SELECT p.product_id AS id, p.sku, p.model, p.price, p.quantity, p.image, p.stock_status_id AS stockStatusId,
 				pd.name, pd.description, ss.name AS stockStatus, su.keyword, m.name AS manufacturer
@@ -499,7 +502,7 @@ export const getProduct = async (id: number): Promise<ProductDetails | null> => 
 
 	const categoryId = index.byId.get(id)?.categoryIds[0];
 	const category = categoryId ? tree.byId.get(categoryId) : undefined;
-	const summary = toSummary(row, category?.slug ?? 'tovary');
+	const summary = toSummary(row, category?.slug ?? 'tovary', settings);
 
 	const allImages = [summary.image, ...images.map(item => imageUrl(item.image))].filter(
 		(url): url is string => Boolean(url)
