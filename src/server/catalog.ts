@@ -42,8 +42,10 @@ const DEFAULT_FILTER_IDS = Object.values(FILTER_ALIASES);
 
 const toNumber = (value: unknown): number => Number(value ?? 0);
 
+// Шлях від папки image/ OpenCart або повне посилання (фото з прайсу постачальника)
+// «/images/…» — фото, збережені самим сайтом (імпорт, адмінка); решта — з папки image/ OpenCart
 export const imageUrl = (path: string | null | undefined): string | null =>
-	path && path !== 'no_image.png' ? IMAGE_BASE_URL + encodeURI(path) : null;
+	!path || path === 'no_image.png' ? null : /^https?:\/\//i.test(path) ? path : path.startsWith('/') ? encodeURI(path) : IMAGE_BASE_URL + encodeURI(path);
 
 const productSlug = (keyword: string | null, id: number) => {
 	if (keyword?.endsWith(`-${id}`)) return keyword;
@@ -410,7 +412,7 @@ const toSummary = (row: ProductRow, categorySlug: string, settings: ShopSettings
 		image: imageUrl(row.image),
 		inStock: isOrderable(toNumber(row.quantity), toNumber(row.stockStatusId), settings),
 		// Як в OpenCart: якщо товар є на складі — «В наявності», інакше — статус із адмінки
-		stockStatus: inStock ? 'В наявності' : row.stockStatus || 'Немає в наявності',
+		stockStatus: inStock ? `В наявності (${toNumber(row.quantity)} шт.)` : row.stockStatus || 'Немає в наявності',
 		url: `/categories/${encodeURIComponent(categorySlug)}/${encodeURIComponent(productSlug(row.keyword, id))}`,
 		imageAlt: altOf(row),
 	};

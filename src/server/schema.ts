@@ -61,6 +61,26 @@ const TABLES = [
 		PRIMARY KEY (upload_id)
 	) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`,
 
+	// Профілі імпорту/експорту: співставлення колонок, джерело (файл або посилання), налаштування
+	`CREATE TABLE IF NOT EXISTS klip_import_profile (
+		profile_id INT NOT NULL AUTO_INCREMENT,
+		kind VARCHAR(10) NOT NULL,
+		name VARCHAR(100) NOT NULL,
+		settings MEDIUMTEXT NOT NULL,
+		created_at DATETIME NOT NULL,
+		updated_at DATETIME NOT NULL,
+		PRIMARY KEY (profile_id)
+	) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`,
+
+	// Фото, завантажені імпортом за посиланням: повторний імпорт того ж прайсу не качає їх знову
+	`CREATE TABLE IF NOT EXISTS klip_image_source (
+		url_hash CHAR(64) NOT NULL,
+		url TEXT NOT NULL,
+		path VARCHAR(255) NOT NULL,
+		created_at DATETIME NOT NULL,
+		PRIMARY KEY (url_hash)
+	) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`,
+
 	// Текстові сторінки сайту: «Контакти», «Оплата і доставка» та будь-які нові
 	`CREATE TABLE IF NOT EXISTS klip_page (
 		page_id INT NOT NULL AUTO_INCREMENT,

@@ -74,7 +74,7 @@ export default async function ProductPage({ params }: PageProps) {
 		name: product.name,
 		url,
 		sku: product.sku || undefined,
-		image: product.images.length ? product.images : undefined,
+		image: product.images.length ? product.images.map(image => (image.startsWith('/') ? baseUrl + image : image)) : undefined,
 		description: plainText(product.description, 500) || undefined,
 		brand: product.manufacturer ? { '@type': 'Brand', name: product.manufacturer } : undefined,
 		offers:

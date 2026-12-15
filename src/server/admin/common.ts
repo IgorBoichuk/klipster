@@ -40,11 +40,15 @@ export const idList = (value: unknown, field: string, max = 1000): number[] => {
 	return Array.from(new Set(value.map(item => int(item, field, { min: 1 }))));
 };
 
-/** Шлях до картинки відносно папки image/ OpenCart: catalog/photo.jpg */
+/** Шлях до картинки відносно папки image/ OpenCart (catalog/photo.jpg) або повне https-посилання */
 export const imagePath = (value: unknown, field: string): string => {
-	const path = str(value, 255, field).replace(/^\/+/, '');
+	const raw = str(value, 255, field);
+	if (/^https?:\/\/[^\s"'<>]+$/i.test(raw)) return raw;
+	// Фото, збережені сайтом: /images/<папка>/<файл>
+	if (/^\/images\/[a-z0-9][a-z0-9._-]*\/[a-z0-9][a-z0-9._-]*$/i.test(raw) && !raw.includes('..')) return raw;
+	const path = raw.replace(/^\/+/, '');
 	if (path && (path.includes('..') || /^[a-z]+:/i.test(path))) {
-		throw new AdminError(`«${field}»: вкажіть шлях від папки image, наприклад catalog/photo.jpg`);
+		throw new AdminError(`«${field}»: вкажіть шлях від папки image (catalog/photo.jpg) або посилання https://…`);
 	}
 	return path;
 };
@@ -110,4 +114,14 @@ export const routeId = (value: string | string[] | undefined, what: string): num
 	const id = Number(raw);
 	if (!Number.isInteger(id) || id < 1) throw new AdminError(`Невірний id ${what}`);
 	return id;
+};
+
+/** Вільна SEO-адреса: base, base-2, base-3 … */
+export const uniqueKeyword = async (base: string): Promise<string> => {
+	const root = base || 'item';
+	const rows = await prisma.$queryRaw<Array<{ keyword: string }>>`
+		SELECT keyword FROM oc_seo_url WHERE keyword = ${root} OR keyword LIKE ${`${escapeLike(root)}-%`}`;
+	const taken = new Set(rows.map(row => row.keyword));
+	if (!taken.has(root)) return root;
+	for (let index = 2; ; index++) if (!taken.has(`${root}-${index}`)) return `${root}-${index}`;
 };

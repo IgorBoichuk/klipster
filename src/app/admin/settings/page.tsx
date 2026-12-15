@@ -107,7 +107,7 @@ const AdminSettings = () => {
 							</div>
 							<label className='inline-flex cursor-pointer items-center rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm 3xl:text-lg hover:bg-slate-50'>
 								{isUploading ? 'Завантаження…' : 'Завантажити файл'}
-								<input type='file' accept='image/png,image/jpeg,image/webp,image/svg+xml,image/gif' className='sr-only' onChange={uploadLogo} disabled={isUploading} />
+								<input type='file' accept='image/png,image/jpeg,image/webp,image/avif,image/svg+xml,image/gif' className='sr-only' onChange={uploadLogo} disabled={isUploading} />
 							</label>
 							{form.logo && (
 								<Button variant='ghost' onClick={() => set('logo', null)}>
