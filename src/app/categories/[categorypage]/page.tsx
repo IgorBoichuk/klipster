@@ -11,10 +11,8 @@ import { ErrorPage } from '@/shared/ErrorPage';
 import { FiltersForCategory } from '@/shared/FiltersForCategory';
 import { Pagination } from '@/shared/Pagination';
 import { Loader } from '@/shared/Loader';
-import { cn, DEFAULT_PAGE_SIZE, safeDecode } from '@/config';
+import { cn, DEFAULT_PAGE_SIZE, isFilterParam, safeDecode } from '@/config';
 import type { ActiveFilters, FilterKey } from '@/types';
-
-const FILTER_KEYS: FilterKey[] = ['brand', 'model', 'place', 'color'];
 
 const toPositiveInt = (value: string | null | undefined, fallback: number) => {
 	const number = Number(value);
@@ -34,10 +32,10 @@ const Categorypage = () => {
 	const pageSize = toPositiveInt(searchParams?.get('pageSize'), DEFAULT_PAGE_SIZE);
 	const filtersKey = searchParams?.toString() ?? '';
 	const filters = useMemo<ActiveFilters>(() => {
+		// Фільтри категорії задаються в адмінці, тому беремо всі параметри-фільтри з URL
 		const result: ActiveFilters = {};
-		for (const key of FILTER_KEYS) {
-			const values = searchParams?.getAll(key) ?? [];
-			if (values.length) result[key] = values;
+		for (const key of new Set(searchParams?.keys() ?? [])) {
+			if (isFilterParam(key)) result[key] = searchParams?.getAll(key) ?? [];
 		}
 		return result;
 		// eslint-disable-next-line react-hooks/exhaustive-deps
@@ -67,7 +65,7 @@ const Categorypage = () => {
 
 	const resetFilters = () =>
 		navigate(next => {
-			FILTER_KEYS.forEach(key => next.delete(key));
+			[...new Set(next.keys())].filter(isFilterParam).forEach(key => next.delete(key));
 			next.delete('page');
 		});
 
@@ -80,7 +78,7 @@ const Categorypage = () => {
 		return isLoading ? <Loader /> : <ErrorPage message={error ?? 'Категорію не знайдено'} />;
 	}
 
-	const hasFilters = FILTER_KEYS.some(key => filters[key]?.length);
+	const hasFilters = Object.values(filters).some(values => values.length > 0);
 	const facets = data.facets.filter(facet => facet.values.length > 0);
 	const maxPages = Math.ceil(data.totalCount / data.pageSize);
 

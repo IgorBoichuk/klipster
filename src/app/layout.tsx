@@ -1,14 +1,12 @@
 import type { Metadata } from 'next';
 import { Lora } from 'next/font/google';
-import { Suspense } from 'react';
 import './globals.css';
 import { Header } from '@/shared/components/Header';
 import { Footer } from '@/shared/components/Footer';
 import { PopupProvider } from './providers/PopupProvider';
 import { CartProvider } from './providers/CartContext';
 import { ReviewedGoods } from '@/shared/ReviewedGoods';
-import { Container } from '@/shared/Container';
-import { Loader } from '@/shared/Loader';
+import { SiteFrame } from '@/shared/SiteFrame';
 
 const lora = Lora({
 	subsets: ['latin', 'cyrillic'],
@@ -32,12 +30,9 @@ export default function RootLayout({
 			<body className='font-sans flex flex-col min-h-screen'>
 				<CartProvider>
 					<PopupProvider>
-						<Header />
-						<Container custom='flex-1 w-full'>
-							<Suspense fallback={<Loader />}>{children}</Suspense>
-							<ReviewedGoods title='Ви переглядали' />
-						</Container>
-						<Footer />
+						<SiteFrame header={<Header />} footer={<Footer />} after={<ReviewedGoods title='Ви переглядали' />}>
+							{children}
+						</SiteFrame>
 					</PopupProvider>
 				</CartProvider>
 			</body>

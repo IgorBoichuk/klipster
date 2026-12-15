@@ -1,6 +1,21 @@
 export const DEFAULT_PAGE_SIZE = 40;
 export const MIN_ORDER_SUM = 200;
 
+// Ключі фільтрів в URL категорії: основні характеристики мають зрозумілі назви (?brand=Audi),
+// решта — f<id характеристики> (?f52=Чорний). Значення — attribute_id в OpenCart
+export const FILTER_ALIASES: Readonly<Record<string, number>> = { brand: 37, model: 40, place: 27, color: 25 };
+
+export const filterKeyOf = (attributeId: number) =>
+	Object.keys(FILTER_ALIASES).find(key => FILTER_ALIASES[key] === attributeId) ?? `f${attributeId}`;
+
+export const attributeIdOf = (key: string): number | null => {
+	if (Object.hasOwn(FILTER_ALIASES, key)) return FILTER_ALIASES[key];
+	const match = /^f(\d{1,9})$/.exec(key);
+	return match ? Number(match[1]) : null;
+};
+
+export const isFilterParam = (key: string) => attributeIdOf(key) !== null;
+
 export const CONTACTS = {
 	phone: '+380930392656',
 	email: 'info.klipster@gmail.com',
