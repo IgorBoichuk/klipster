@@ -181,8 +181,8 @@ export const getOrderForShipment = async (id: number) => {
 export const getOrder = async (id: number): Promise<OrderDetails> => {
 	const { order, delivery, problem } = await getOrderForShipment(id);
 	const [items, history, shipment, tracking, options] = await Promise.all([
-		prisma.$queryRaw<Array<{ productId: number; name: string; model: string; sku: string | null; image: string | null; quantity: number; price: Prisma.Decimal; total: Prisma.Decimal }>>`
-			SELECT op.product_id AS productId, op.name, op.model, p.sku, p.image, op.quantity, op.price, op.total
+		prisma.$queryRaw<Array<{ productId: number; name: string; model: string; sku: string | null; image: string | null; stock: number | null; quantity: number; price: Prisma.Decimal; total: Prisma.Decimal }>>`
+			SELECT op.product_id AS productId, op.name, op.model, p.sku, p.image, p.quantity AS stock, op.quantity, op.price, op.total
 			FROM oc_order_product op LEFT JOIN oc_product p ON p.product_id = op.product_id
 			WHERE op.order_id = ${id} ORDER BY op.order_product_id`,
 		prisma.$queryRaw<Array<{ date: Date; status: string | null; comment: string }>>`
@@ -217,6 +217,7 @@ export const getOrder = async (id: number): Promise<OrderDetails> => {
 			model: decodeText(item.model),
 			sku: (item.sku ?? '').trim(),
 			image: imageUrl(item.image),
+			stock: item.stock === null ? null : toNumber(item.stock),
 			quantity: toNumber(item.quantity),
 			price: toNumber(item.price),
 			total: toNumber(item.total),

@@ -341,6 +341,9 @@ const AdminOrder = ({ params }: { params: Promise<{ id: string }> }) => {
 													{item.name}
 												</Link>
 												<div className='text-xs 3xl:text-base text-slate-500'>Артикул: {item.sku || '—'}</div>
+												<div className={cn('text-xs 3xl:text-base', item.stock === null ? 'text-slate-500' : item.stock > 0 ? 'text-green-700' : 'text-red-600')}>
+													В наявності: {item.stock === null ? 'товар видалено' : `${item.stock} шт.`}
+												</div>
 											</div>
 										</div>
 									</td>

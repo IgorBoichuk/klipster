@@ -9,10 +9,44 @@ import { AdminError } from '../adminAuth';
 import { decodeText } from '../html';
 import { invalidateCatalog } from '../catalog';
 import { ensureSiteTables } from '../schema';
+import { FILTER_ALIASES } from '@/config';
 import { bool, DEFAULT_ATTRIBUTE_GROUP_ID, escapeLike, int, LANGUAGE_ID, lastInsertId, str, toNumber, withConnection } from './common';
-import type { AdminAttributeForm, AdminAttributeGroup, AdminAttributeList, AdminAttributeSort } from '@/types/admin';
+import type { AdminAttributeForm, AdminAttributeGroup, AdminAttributeList, AdminAttributeSort, AdminAttributeValue } from '@/types/admin';
 
 const MAX_PAGE_SIZE = 200;
+const PREVIEW_VALUES = 6;
+
+// Значення в товарі зберігаються текстом; кілька значень — через кому ("Audi, BMW"), як і у фільтрах сайту
+const splitRaw = (text: string) =>
+	text
+		.split(',')
+		.map(part => part.trim())
+		.filter(Boolean);
+
+/** Значення характеристик з кількістю товарів, найчастіші першими */
+const collectValues = async (attributeIds: number[]): Promise<Map<number, AdminAttributeValue[]>> => {
+	const result = new Map<number, AdminAttributeValue[]>();
+	if (!attributeIds.length) return result;
+	const rows = await prisma.$queryRaw<Array<{ attributeId: number; text: string }>>`
+		SELECT attribute_id AS attributeId, text FROM oc_product_attribute
+		WHERE language_id = ${LANGUAGE_ID} AND attribute_id IN (${Prisma.join(attributeIds)})`;
+	const counts = new Map<number, Map<string, number>>();
+	for (const row of rows) {
+		const id = toNumber(row.attributeId);
+		const byValue = counts.get(id) ?? new Map<string, number>();
+		counts.set(id, byValue);
+		for (const value of new Set(splitRaw(decodeText(row.text)))) byValue.set(value, (byValue.get(value) ?? 0) + 1);
+	}
+	for (const [id, byValue] of counts) {
+		result.set(
+			id,
+			[...byValue]
+				.map(([value, productCount]) => ({ value, productCount }))
+				.sort((a, b) => b.productCount - a.productCount || a.value.localeCompare(b.value, 'uk'))
+		);
+	}
+	return result;
+};
 
 // ---------- характеристики ----------
 
@@ -61,9 +95,13 @@ export const listAttributes = async ({ q, groupId, sort, order, page, pageSize }
 			${where}`,
 	]);
 
+	const values = await collectValues(rows.map(row => toNumber(row.id)));
+
 	return {
 		attributes: rows.map(row => ({
 			id: toNumber(row.id),
+			values: (values.get(toNumber(row.id)) ?? []).slice(0, PREVIEW_VALUES).map(item => item.value),
+			valueCount: values.get(toNumber(row.id))?.length ?? 0,
 			name: decodeText(row.name ?? '') || `Характеристика ${row.id}`,
 			groupId: toNumber(row.groupId),
 			groupName: decodeText(row.groupName ?? ''),
@@ -85,8 +123,10 @@ export const getAttributeForm = async (id: number): Promise<AdminAttributeForm> 
 		WHERE a.attribute_id = ${id}`;
 	const row = rows[0];
 	if (!row) throw new AdminError('Характеристику не знайдено', 404);
+	const values = await collectValues([id]);
 	return {
 		id,
+		values: values.get(id) ?? [],
 		name: decodeText(row.name ?? ''),
 		groupId: toNumber(row.groupId),
 		sortOrder: toNumber(row.sortOrder),
@@ -142,6 +182,110 @@ export const saveAttribute = async (id: number | null, body: Record<string, unkn
 	return { id: attributeId };
 };
 
+/**
+ * Перейменовує значення в усіх товарах (якщо нове вже є — значення зливаються).
+ * В інших значеннях того ж товару нічого не змінюється.
+ */
+export const renameAttributeValue = async (attributeId: number, body: Record<string, unknown>) => {
+	const from = str(body.from, 255, 'Значення', true);
+	const to = str(body.to, 255, 'Нове значення', true);
+	if (to.includes(',')) throw new AdminError('Значення не може містити кому: кома розділяє кілька значень');
+	if (from === to) return { updated: 0 };
+
+	const rows = await prisma.$queryRaw<Array<{ productId: number; text: string }>>`
+		SELECT product_id AS productId, text FROM oc_product_attribute
+		WHERE language_id = ${LANGUAGE_ID} AND attribute_id = ${attributeId}`;
+	const byText = new Map<string, number[]>();
+	for (const row of rows) {
+		const values = valuesOf(row.text);
+		if (!values.includes(from)) continue;
+		groupByText(byText, joinValues(values.map(value => (value === from ? to : value))), toNumber(row.productId));
+	}
+	if (!byText.size) throw new AdminError(`Значення «${from}» не знайдено`, 404);
+	const updated = await updateTexts(attributeId, byText);
+	invalidateCatalog();
+	return { updated };
+};
+
+/** Значення з тексту товару: розкодовані, без повторів */
+const valuesOf = (text: string) => [...new Set(splitRaw(decodeText(text)))];
+const joinValues = (values: string[]) => [...new Set(values)].join(', ');
+
+// Групуємо товари за новим текстом, щоб оновити кожну групу одним запитом
+const groupByText = (byText: Map<string, number[]>, text: string, productId: number) => {
+	const ids = byText.get(text) ?? [];
+	ids.push(productId);
+	byText.set(text, ids);
+};
+
+const updateTexts = async (attributeId: number, byText: Map<string, number[]>) => {
+	let updated = 0;
+	for (const [text, ids] of byText) {
+		for (let start = 0; start < ids.length; start += 1000) {
+			updated += await prisma.$executeRaw`
+				UPDATE oc_product_attribute SET text = ${text}
+				WHERE language_id = ${LANGUAGE_ID} AND attribute_id = ${attributeId} AND product_id IN (${Prisma.join(ids.slice(start, start + 1000))})`;
+		}
+	}
+	return updated;
+};
+
+const PROTECTED_ATTRIBUTE_IDS = new Set(Object.values(FILTER_ALIASES));
+
+/**
+ * Видаляє характеристику, перенісши її значення в іншу зі збереженням прив'язки до товарів.
+ * Якщо товар уже має цільову характеристику — значення об'єднуються ("Audi" + "BMW" → "Audi, BMW").
+ * Налаштування категорій (показ, фільтр) переносяться туди, де для цільової їх ще немає.
+ * Таблиці OpenCart без транзакцій (MyISAM), тому кроки впорядковані так, щоб повторний запуск після збою доводив справу до кінця.
+ */
+export const mergeAttribute = async (sourceId: number, body: Record<string, unknown>) => {
+	const targetId = int(body.targetId, 'Характеристика, куди перенести значення', { min: 1 });
+	if (targetId === sourceId) throw new AdminError('Оберіть іншу характеристику');
+	if (PROTECTED_ATTRIBUTE_IDS.has(sourceId)) {
+		throw new AdminError('Цю характеристику видалити не можна: на неї посилаються адреси фільтрів сайту (марка, модель, місце, колір)');
+	}
+	const existing = await prisma.$queryRaw<Array<{ id: number }>>`
+		SELECT attribute_id AS id FROM oc_attribute WHERE attribute_id IN (${sourceId}, ${targetId})`;
+	if (!existing.some(row => toNumber(row.id) === sourceId)) throw new AdminError('Характеристику не знайдено', 404);
+	if (!existing.some(row => toNumber(row.id) === targetId)) throw new AdminError('Характеристику, куди переносити значення, не знайдено');
+
+	const rows = await prisma.$queryRaw<Array<{ productId: number; attributeId: number; languageId: number; text: string }>>`
+		SELECT product_id AS productId, attribute_id AS attributeId, language_id AS languageId, text FROM oc_product_attribute
+		WHERE attribute_id IN (${sourceId}, ${targetId})`;
+	const targetTexts = new Map<string, string>();
+	for (const row of rows) if (toNumber(row.attributeId) === targetId) targetTexts.set(`${row.productId}:${row.languageId}`, row.text);
+
+	// 1. Товари з обома характеристиками: дописуємо значення в цільову
+	const conflicts: Array<{ productId: number; languageId: number; text: string }> = [];
+	for (const row of rows) {
+		if (toNumber(row.attributeId) !== sourceId) continue;
+		const targetText = targetTexts.get(`${row.productId}:${row.languageId}`);
+		if (targetText === undefined) continue;
+		conflicts.push({ productId: toNumber(row.productId), languageId: toNumber(row.languageId), text: joinValues([...valuesOf(targetText), ...valuesOf(row.text)]) });
+	}
+	for (const item of conflicts) {
+		await prisma.$executeRaw`
+			UPDATE oc_product_attribute SET text = ${item.text}
+			WHERE product_id = ${item.productId} AND attribute_id = ${targetId} AND language_id = ${item.languageId}`;
+		await prisma.$executeRaw`
+			DELETE FROM oc_product_attribute WHERE product_id = ${item.productId} AND attribute_id = ${sourceId} AND language_id = ${item.languageId}`;
+	}
+	// 2. Решта товарів: просто переприв'язуємо рядки до цільової характеристики
+	const moved = await prisma.$executeRaw`UPDATE oc_product_attribute SET attribute_id = ${targetId} WHERE attribute_id = ${sourceId}`;
+
+	// 3. Налаштування в категоріях і сама характеристика
+	await ensureSiteTables();
+	await prisma.$executeRaw`
+		INSERT IGNORE INTO klip_category_attribute (category_id, attribute_id, show_in_product, is_filter, sort_order)
+		SELECT category_id, ${targetId}, show_in_product, is_filter, sort_order FROM klip_category_attribute WHERE attribute_id = ${sourceId}`;
+	await prisma.$executeRaw`DELETE FROM klip_category_attribute WHERE attribute_id = ${sourceId}`;
+	await prisma.$executeRaw`DELETE FROM oc_attribute WHERE attribute_id = ${sourceId}`;
+	await prisma.$executeRaw`DELETE FROM oc_attribute_description WHERE attribute_id = ${sourceId}`;
+
+	invalidateCatalog();
+	return { targetId, moved, merged: conflicts.length };
+};
+
 export const deleteAttributes = async (ids: number[]) => {
 	if (!ids.length) return { deleted: 0 };
 	const used = await prisma.$queryRaw<Array<{ id: number; name: string | null; products: bigint }>>`
@@ -157,7 +301,7 @@ export const deleteAttributes = async (ids: number[]) => {
 			.join(', ');
 		throw new AdminError(
 			`Не можна видалити: характеристика використовується в товарах (${list}${used.length > 5 ? ', …' : ''}). ` +
-				'Спершу приберіть її з товарів.',
+				'Відкрийте характеристику й видаліть її з перенесенням значень в іншу.',
 			409
 		);
 	}

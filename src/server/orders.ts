@@ -287,10 +287,9 @@ export const createOrder = async (body: Partial<OrderRequest>, meta: RequestMeta
 					INSERT INTO oc_order_history SET order_id = ${orderId}, order_status_id = ${newStatusId},
 						notify = 0, comment = ${`Замовлення з сайту ${site.companyName}. Оплата на рахунок ФОП.`}, date_added = NOW()`;
 
-				// Списуємо залишки, як це робить OpenCart для нового замовлення.
+				// Після підтвердження замовлення списуємо залишки всіх товарів (до наступного оновлення прайсу).
 				// Умова в UPDATE захищає від продажу більшого, ніж є, якщо два покупці замовляють одночасно.
 				for (const { product, quantity } of lines) {
-					if (!product.subtract) continue;
 					const updated = settings.stockCheckout
 						? await tx.$executeRaw`UPDATE oc_product SET quantity = quantity - ${quantity} WHERE product_id = ${product.id}`
 						: await tx.$executeRaw`
@@ -301,11 +300,16 @@ export const createOrder = async (body: Partial<OrderRequest>, meta: RequestMeta
 					}
 					subtracted.push({ id: product.id, quantity });
 				}
+				// Запам'ятовуємо списане — при скасуванні замовлення повернеться саме це
+				await tx.$executeRaw`
+					INSERT INTO klip_order_stock (order_id, product_id, quantity)
+					VALUES ${Prisma.join(subtracted.map(item => Prisma.sql`(${orderId}, ${item.id}, ${item.quantity})`))}`;
 			} catch (error) {
 				// MyISAM не відкочує зміни сам — прибираємо частково записане замовлення
 				for (const item of subtracted) {
 					await tx.$executeRaw`UPDATE oc_product SET quantity = quantity + ${item.quantity} WHERE product_id = ${item.id}`;
 				}
+				await tx.$executeRaw`DELETE FROM klip_order_stock WHERE order_id = ${orderId}`;
 				await tx.$executeRaw`DELETE FROM klip_order_delivery WHERE order_id = ${orderId}`;
 				await tx.$executeRaw`DELETE FROM oc_order_product WHERE order_id = ${orderId}`;
 				await tx.$executeRaw`DELETE FROM oc_order_total WHERE order_id = ${orderId}`;

@@ -104,10 +104,15 @@ export const setOrderStatus = async (orderId: number, statusId: number, comment 
 		VALUES (${orderId}, ${statusId}, 0, ${comment.slice(0, 2000)}, NOW())`;
 
 	if (cancelledNow || restoredNow) {
-		const items = await prisma.$queryRaw<Array<{ productId: number; quantity: number }>>`
-			SELECT op.product_id AS productId, op.quantity FROM oc_order_product op
-			JOIN oc_product p ON p.product_id = op.product_id AND p.subtract = 1
-			WHERE op.order_id = ${orderId}`;
+		// Що саме списало замовлення; для старих замовлень (до обліку списань) — як в OpenCart, за позначкою subtract
+		let items = await prisma.$queryRaw<Array<{ productId: number; quantity: number }>>`
+			SELECT product_id AS productId, quantity FROM klip_order_stock WHERE order_id = ${orderId}`;
+		if (!items.length) {
+			items = await prisma.$queryRaw<Array<{ productId: number; quantity: number }>>`
+				SELECT op.product_id AS productId, op.quantity FROM oc_order_product op
+				JOIN oc_product p ON p.product_id = op.product_id AND p.subtract = 1
+				WHERE op.order_id = ${orderId}`;
+		}
 		for (const item of items) {
 			const delta = cancelledNow ? toNumber(item.quantity) : -toNumber(item.quantity);
 			await prisma.$executeRaw`UPDATE oc_product SET quantity = quantity + ${delta} WHERE product_id = ${toNumber(item.productId)}`;
