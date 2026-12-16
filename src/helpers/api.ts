@@ -1,4 +1,5 @@
 import axios from 'axios';
+import type { PublicPaymentState } from '@/types/payments';
 import type {
 	ActiveFilters,
 	Category,
@@ -76,6 +77,24 @@ export const searchNpCities = (query: string, signal?: AbortSignal) =>
 
 export const fetchNpDepartments = (city: string, postomats: boolean, signal?: AbortSignal) =>
 	get<NpDepartment[]>('/api/np/departments', { city, postomats: postomats ? 1 : 0 }, 'Не вдалося завантажити відділення', signal);
+
+/** Повторний перехід до онлайн-оплати замовлення */
+export const startPayment = async (orderId: number, token: string): Promise<string> => {
+	try {
+		return (await http.post<{ url: string }>('/api/payments/start', { orderId, token })).data.url;
+	} catch (error) {
+		throw toError(error, 'Не вдалося перейти до оплати');
+	}
+};
+
+/** Стан оплати за посиланням з токеном */
+export const getPaymentState = async (orderId: number, token: string): Promise<PublicPaymentState> => {
+	try {
+		return (await http.get<PublicPaymentState>('/api/payments/status', { params: { order: orderId, t: token } })).data;
+	} catch (error) {
+		throw toError(error, 'Не вдалося отримати стан оплати');
+	}
+};
 
 export const createOrder = async (order: OrderRequest): Promise<OrderResult> => {
 	try {

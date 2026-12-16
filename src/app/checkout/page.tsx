@@ -12,6 +12,16 @@ import { DepartmentPicker } from '@/shared/checkout/DepartmentPicker';
 import { cn, formatPrice } from '@/config';
 import { useSite } from '@/app/providers/SiteProvider';
 import type { CarrierChoice, DeliveryMethod, NpCity, NpDepartment } from '@/types';
+import type { PaymentMethod, PublicPaymentOption } from '@/types/payments';
+
+const FALLBACK_PAYMENTS: PublicPaymentOption[] = [
+	{
+		method: 'transfer',
+		title: 'Переказ на рахунок ФОП',
+		hint: 'Реквізити й номер замовлення для призначення платежу покажемо після оформлення. Відправляємо після повної оплати.',
+		online: false,
+	},
+];
 
 const CONTACT_KEY = 'checkout-contact';
 
@@ -43,6 +53,10 @@ const Checkout = () => {
 	const shipping = useSite().shipping ?? { novaposhta: true, ukrposhta: false };
 	const [carrier, setCarrier] = useState<CarrierChoice>(shipping.novaposhta ? 'novaposhta' : 'ukrposhta');
 	const [delivery, setDelivery] = useState<DeliveryMethod>('department');
+	// Сторінка, відкрита з макетом без способів оплати, — лише переказ, як раніше
+	const payments = useSite().payments ?? FALLBACK_PAYMENTS;
+	const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>(payments[0]?.method ?? 'transfer');
+	const selectedPayment = payments.find(option => option.method === paymentMethod) ?? payments[0];
 	const [upCity, setUpCity] = useState('');
 	const [upPostcode, setUpPostcode] = useState('');
 	const [city, setCity] = useState<NpCity | null>(null);
@@ -98,6 +112,7 @@ const Checkout = () => {
 				upPostcode,
 				address,
 				comment,
+				paymentMethod: selectedPayment?.method ?? 'transfer',
 				website,
 				items: partsInCart.map(item => ({
 					id: item.id,
@@ -116,7 +131,9 @@ const Checkout = () => {
 							: `Нова Пошта: ${city?.name}, ${address}`,
 			});
 			clearCart();
-			router.push('/checkout/success');
+			// Онлайн-оплата — одразу на сторінку платіжного сервісу; якщо не вдалося, на «Дякуємо» буде кнопка «Оплатити»
+			if (result.payUrl) window.location.assign(result.payUrl);
+			else router.push('/checkout/success');
 		} catch (submitError) {
 			setError(submitError instanceof Error ? submitError.message : 'Не вдалося оформити замовлення');
 			setIsSubmitting(false);
@@ -369,15 +386,42 @@ const Checkout = () => {
 					</Section>
 
 					<Section number={3} title='Оплата'>
-						<label className='flex items-start gap-2 rounded-lg border border-amber-400 bg-amber-50 px-4 py-3'>
-							<input type='radio' checked readOnly className='mt-1 accent-amber-500' />
-							<span>
-								<span className='font-medium'>Переказ на рахунок ФОП</span>
-								<span className='block text-sm 3xl:text-lg text-slate-600'>
-									Реквізити й номер замовлення для призначення платежу покажемо після оформлення. Відправляємо після повної оплати.
-								</span>
-							</span>
-						</label>
+						<div className='grid gap-3' role='radiogroup' aria-label='Спосіб оплати'>
+							{payments.map(option => (
+								<label
+									key={option.method}
+									className={cn(
+										'flex items-start gap-3 rounded-lg border px-4 py-3 cursor-pointer',
+										selectedPayment?.method === option.method && 'border-amber-400 bg-amber-50'
+									)}
+								>
+									<input
+										type='radio'
+										name='payment'
+										value={option.method}
+										checked={selectedPayment?.method === option.method}
+										onChange={() => setPaymentMethod(option.method)}
+										className='mt-1 accent-amber-500'
+									/>
+									<span>
+										<span className='font-medium'>{option.title}</span>
+										<span className='block text-sm 3xl:text-lg text-slate-600'>{option.hint}</span>
+										{option.online && (
+											<span className='mt-1 flex flex-wrap gap-1.5' aria-hidden='true'>
+												{['Visa', 'Mastercard', 'Google Pay', 'Apple Pay'].map(name => (
+													<span
+														key={name}
+														className='rounded border border-slate-300 bg-white px-1.5 py-0.5 text-xs 3xl:text-base font-medium text-slate-700'
+													>
+														{name}
+													</span>
+												))}
+											</span>
+										)}
+									</span>
+								</label>
+							))}
+						</div>
 					</Section>
 
 					<div>
@@ -426,7 +470,7 @@ const Checkout = () => {
 						disabled={!canOrder || isSubmitting}
 						className='w-full rounded-lg bg-cyellow py-3 3xl:py-4 text-lg 3xl:text-2xl font-medium hover:bg-amber-500 disabled:bg-cgray disabled:cursor-not-allowed'
 					>
-						{isSubmitting ? 'Оформлюємо…' : 'Підтвердити замовлення'}
+						{isSubmitting ? 'Оформлюємо…' : selectedPayment?.online ? 'Підтвердити й оплатити' : 'Підтвердити замовлення'}
 					</button>
 					<p className='text-xs 3xl:text-base text-slate-500'>
 						Ціни й наявність перевіряються під час оформлення. Ми зателефонуємо, якщо щось зміниться.

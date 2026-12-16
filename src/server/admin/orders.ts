@@ -11,6 +11,7 @@ import { escapeLike, LANGUAGE_ID, toNumber } from './common';
 import { getOrderStatusOptions } from './orderStatuses';
 import { imageUrl } from '../catalog';
 import { fromDbTime } from '../dbTime';
+import { getOrderPayment, listPaymentSummaries } from '../payments/payments';
 import type { OrderDetails, OrderList } from '@/types/orders';
 import type { Carrier, OrderDelivery, OrderShipment, ShipmentParams } from '@/types/shipping';
 
@@ -36,10 +37,10 @@ export const listOrders = async ({ page = 1, query = '', statusId = 0 }: { page?
 
 	const [rows, [{ count }], statuses] = await Promise.all([
 		prisma.$queryRaw<
-			Array<{ id: number; date: Date; firstname: string; lastname: string; telephone: string; total: Prisma.Decimal; statusId: number; status: string | null; code: string; carrier: string | null; number: string | null }>
+			Array<{ id: number; date: Date; firstname: string; lastname: string; telephone: string; total: Prisma.Decimal; statusId: number; status: string | null; code: string; carrier: string | null; number: string | null; paymentCode: string; paymentMethod: string }>
 		>`
 			SELECT o.order_id AS id, o.date_added AS date, o.firstname, o.lastname, o.telephone, o.total, o.order_status_id AS statusId, st.name AS status,
-				o.shipping_code AS code, d.carrier, s.number
+				o.shipping_code AS code, d.carrier, s.number, o.payment_code AS paymentCode, o.payment_method AS paymentMethod
 			FROM oc_order o
 			LEFT JOIN oc_order_status st ON st.order_status_id = o.order_status_id AND st.language_id = ${LANGUAGE_ID}
 			LEFT JOIN klip_order_delivery d ON d.order_id = o.order_id
@@ -54,6 +55,7 @@ export const listOrders = async ({ page = 1, query = '', statusId = 0 }: { page?
 	]);
 	const options = await getOrderStatusOptions();
 	const own = new Set(options.map(option => option.id));
+	const payments = await listPaymentSummaries(rows.map(row => ({ id: toNumber(row.id), paymentCode: row.paymentCode, paymentMethod: row.paymentMethod })));
 	const total = Number(count);
 	return {
 		items: rows.map(row => ({
@@ -66,6 +68,7 @@ export const listOrders = async ({ page = 1, query = '', statusId = 0 }: { page?
 			status: row.status ?? '—',
 			carrier: (row.carrier as Carrier | null) ?? carrierOf(row.code),
 			shipmentNumber: row.number,
+			payment: payments.get(toNumber(row.id))!,
 		})),
 		total,
 		page,
@@ -89,6 +92,7 @@ interface OrderRow {
 	comment: string;
 	total: Prisma.Decimal;
 	paymentMethod: string;
+	paymentCode: string;
 	shippingMethod: string;
 	shippingCode: string;
 	shippingCity: string;
@@ -99,7 +103,7 @@ interface OrderRow {
 const loadOrderRow = async (id: number) => {
 	const rows = await prisma.$queryRaw<OrderRow[]>`
 		SELECT o.order_id AS id, o.date_added AS date, o.order_status_id AS statusId, st.name AS status,
-			o.firstname, o.lastname, o.telephone, o.email, o.comment, o.total, o.payment_method AS paymentMethod,
+			o.firstname, o.lastname, o.telephone, o.email, o.comment, o.total, o.payment_method AS paymentMethod, o.payment_code AS paymentCode,
 			o.shipping_method AS shippingMethod, o.shipping_code AS shippingCode, o.shipping_city AS shippingCity,
 			o.shipping_address_1 AS shippingAddress, o.shipping_postcode AS shippingPostcode
 		FROM oc_order o
@@ -181,7 +185,7 @@ export const getOrderForShipment = async (id: number) => {
 
 export const getOrder = async (id: number): Promise<OrderDetails> => {
 	const { order, delivery, problem } = await getOrderForShipment(id);
-	const [items, history, shipment, tracking, options] = await Promise.all([
+	const [items, history, shipment, tracking, options, payment] = await Promise.all([
 		prisma.$queryRaw<Array<{ productId: number; name: string; model: string; sku: string | null; image: string | null; stock: number | null; quantity: number; price: Prisma.Decimal; total: Prisma.Decimal }>>`
 			SELECT op.product_id AS productId, op.name, op.model, p.sku, p.image, p.quantity AS stock, op.quantity, op.price, op.total
 			FROM oc_order_product op LEFT JOIN oc_product p ON p.product_id = op.product_id
@@ -195,6 +199,7 @@ export const getOrder = async (id: number): Promise<OrderDetails> => {
 		prisma.$queryRaw<Array<{ code: string; text: string; checkedAt: Date }>>`
 			SELECT status_code AS code, status_text AS text, checked_at AS checkedAt FROM klip_shipment_tracking WHERE order_id = ${id}`,
 		getOrderStatusOptions(),
+		getOrderPayment(id, { paymentCode: order.paymentCode, paymentMethod: decodeText(order.paymentMethod), total: toNumber(order.total) }),
 	]);
 	const total = toNumber(order.total);
 	return {
@@ -229,6 +234,7 @@ export const getOrder = async (id: number): Promise<OrderDetails> => {
 		shipment,
 		tracking: shipment && tracking[0] ? { code: tracking[0].code, text: tracking[0].text, checkedAt: fromDbTime(tracking[0].checkedAt) } : null,
 		options,
+		payment,
 		defaults: delivery ? await defaultParams(delivery, total) : null,
 	};
 };
