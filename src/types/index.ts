@@ -1,4 +1,5 @@
 // Дані, які API віддає фронтенду. Сирі таблиці OpenCart описані в prisma/schema.prisma.
+import type { PaymentMethod } from './payments';
 
 export interface CategoryRef {
 	id: number;
@@ -112,6 +113,7 @@ export interface OrderRequest {
 	address?: string; // для кур'єра: вулиця, будинок, квартира
 	comment?: string;
 	items: Array<{ id: number; quantity: number }>;
+	paymentMethod?: PaymentMethod; // без поля — переказ за реквізитами (як раніше)
 	website?: string; // пастка для ботів: людина це поле не бачить і не заповнює
 }
 
@@ -119,6 +121,9 @@ export interface OrderResult {
 	orderId: number;
 	total: number;
 	items: Array<{ id: number; name: string; sku: string; quantity: number; price: number; total: number }>;
+	payment: { method: PaymentMethod; token: string; online: boolean };
+	payUrl?: string; // сторінка оплати сервісу (для онлайн-оплати)
+	payError?: string; // не вдалося перейти до оплати — замовлення все одно прийняте
 }
 
 export interface CategoryPage extends ProductsPage {

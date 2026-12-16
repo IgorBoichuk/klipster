@@ -14,6 +14,10 @@ import { getSiteSettings } from './siteSettings';
 import { ensureSiteTables } from './schema';
 import { getPublicShipping } from './shipping/settings';
 import { getOrderStatusIds } from './admin/orderStatuses';
+import { getPaymentSettings, getPublicPayments, isConfigured } from './payments/settings';
+import { createPaymentRecord } from './payments/payments';
+import { isOnline, PAYMENT_CODES, PAYMENT_METHOD_NAMES } from '@/shared/paymentLabels';
+import type { PaymentMethod } from '@/types/payments';
 import type { OrderRequest, OrderResult } from '@/types';
 
 const LANGUAGE_ID = 1;
@@ -196,6 +200,16 @@ export const createOrder = async (body: Partial<OrderRequest>, meta: RequestMeta
 
 	const available = await getPublicShipping();
 	if (!available[order.carrier]) throw new OrderError('Ця служба доставки зараз недоступна. Оберіть іншу.');
+	// Спосіб оплати — лише з доступних покупцям; без вибору — переказ за реквізитами
+	const payments = await getPublicPayments();
+	const requested = typeof body.paymentMethod === 'string' ? body.paymentMethod : 'transfer';
+	const payment = payments.find(option => option.method === requested);
+	if (!payment) throw new OrderError('Цей спосіб оплати зараз недоступний. Оберіть інший.');
+	const paymentMethodKey: PaymentMethod = payment.method;
+	// Автоматичний чек — лише для замовлень, оформлених після ввімкнення цієї опції, і лише для онлайн-оплати
+	const paymentSettings = await getPaymentSettings();
+	const autoReceipt =
+		isOnline(paymentMethodKey) && paymentSettings.checkbox.enabled && paymentSettings.checkbox.autoReceipts && isConfigured(paymentSettings, 'checkbox');
 	await ensureSiteTables();
 
 	// Дані доставки: для oc_order — назви, для klip_order_delivery — ще й ідентифікатори служби (потрібні для ЕН)
@@ -230,7 +244,7 @@ export const createOrder = async (body: Partial<OrderRequest>, meta: RequestMeta
 		shippingCode = 'ukrposhta.warehouse';
 		deliveryRow = { service: 'warehouse', cityRef: '', area: '', warehouseRef: '', warehouseName: '' };
 	}
-	const paymentMethod = 'Оплата на рахунок ФОП';
+	const paymentMethod = PAYMENT_METHOD_NAMES[paymentMethodKey];
 	// Нове замовлення — статус «Нове» з адмінки сайту
 	const newStatusId = (await getOrderStatusIds()).new;
 
@@ -248,7 +262,7 @@ export const createOrder = async (body: Partial<OrderRequest>, meta: RequestMeta
 					payment_address_1 = ${shippingAddress}, payment_address_2 = '', payment_city = ${cityName},
 					payment_postcode = ${postcode}, payment_country = 'Україна', payment_country_id = ${settings.countryId},
 					payment_zone = ${zone.name}, payment_zone_id = ${zone.id}, payment_address_format = '',
-					payment_custom_field = '[]', payment_method = ${paymentMethod}, payment_code = 'bank_transfer',
+					payment_custom_field = '[]', payment_method = ${paymentMethod}, payment_code = ${PAYMENT_CODES[paymentMethodKey]},
 					shipping_firstname = ${order.firstname}, shipping_lastname = ${order.lastname}, shipping_company = '',
 					shipping_address_1 = ${shippingAddress}, shipping_address_2 = '', shipping_city = ${cityName},
 					shipping_postcode = ${postcode}, shipping_country = 'Україна', shipping_country_id = ${settings.countryId},
@@ -264,6 +278,7 @@ export const createOrder = async (body: Partial<OrderRequest>, meta: RequestMeta
 			const [{ id }] = await tx.$queryRaw<Array<{ id: bigint }>>`SELECT LAST_INSERT_ID() AS id`;
 			const orderId = Number(id);
 			const subtracted: Array<{ id: number; quantity: number }> = [];
+			let paymentToken = '';
 
 			try {
 				await tx.$executeRaw`
@@ -285,7 +300,7 @@ export const createOrder = async (body: Partial<OrderRequest>, meta: RequestMeta
 
 				await tx.$executeRaw`
 					INSERT INTO oc_order_history SET order_id = ${orderId}, order_status_id = ${newStatusId},
-						notify = 0, comment = ${`Замовлення з сайту ${site.companyName}. Оплата на рахунок ФОП.`}, date_added = NOW()`;
+						notify = 0, comment = ${`Замовлення з сайту ${site.companyName}. Оплата: ${paymentMethod}.`}, date_added = NOW()`;
 
 				// Після підтвердження замовлення списуємо залишки всіх товарів (до наступного оновлення прайсу).
 				// Умова в UPDATE захищає від продажу більшого, ніж є, якщо два покупці замовляють одночасно.
@@ -304,12 +319,15 @@ export const createOrder = async (body: Partial<OrderRequest>, meta: RequestMeta
 				await tx.$executeRaw`
 					INSERT INTO klip_order_stock (order_id, product_id, quantity)
 					VALUES ${Prisma.join(subtracted.map(item => Prisma.sql`(${orderId}, ${item.id}, ${item.quantity})`))}`;
+
+				paymentToken = await createPaymentRecord(tx, orderId, paymentMethodKey, total, autoReceipt);
 			} catch (error) {
 				// MyISAM не відкочує зміни сам — прибираємо частково записане замовлення
 				for (const item of subtracted) {
 					await tx.$executeRaw`UPDATE oc_product SET quantity = quantity + ${item.quantity} WHERE product_id = ${item.id}`;
 				}
 				await tx.$executeRaw`DELETE FROM klip_order_stock WHERE order_id = ${orderId}`;
+				await tx.$executeRaw`DELETE FROM klip_order_payment WHERE order_id = ${orderId}`;
 				await tx.$executeRaw`DELETE FROM klip_order_delivery WHERE order_id = ${orderId}`;
 				await tx.$executeRaw`DELETE FROM oc_order_product WHERE order_id = ${orderId}`;
 				await tx.$executeRaw`DELETE FROM oc_order_total WHERE order_id = ${orderId}`;
@@ -321,6 +339,7 @@ export const createOrder = async (body: Partial<OrderRequest>, meta: RequestMeta
 			return {
 				orderId,
 				total,
+				payment: { method: paymentMethodKey, token: paymentToken, online: isOnline(paymentMethodKey) },
 				items: lines.map(({ product, quantity, total: lineTotal }) => ({
 					id: product.id,
 					name: product.name,

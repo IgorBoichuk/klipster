@@ -1,5 +1,6 @@
 // Замовлення в адмінці
 import type { Carrier, OrderDelivery, OrderShipment, ShipmentParams } from './shipping';
+import type { OrderPayment, PaymentMethod, PaymentStatus } from './payments';
 
 export type OrderStatusKey = 'new' | 'awaitingPayment' | 'accepted' | 'awaitingPickup' | 'shipped' | 'completed' | 'cancelled';
 
@@ -20,6 +21,7 @@ export interface OrderListItem {
 	status: string;
 	carrier: Carrier | null;
 	shipmentNumber: string | null;
+	payment: { method: PaymentMethod | 'other'; methodName: string; status: PaymentStatus };
 }
 
 export interface OrderList {
@@ -53,5 +55,6 @@ export interface OrderDetails {
 	shipment: OrderShipment | null;
 	tracking: { code: string; text: string; checkedAt: string } | null; // останній стан доставки зі служби
 	options: OrderStatusOption[];
+	payment: OrderPayment;
 	defaults: ShipmentParams | null; // параметри ЕН за замовчуванням
 }

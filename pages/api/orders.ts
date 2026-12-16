@@ -1,5 +1,8 @@
 import type { NextApiRequest, NextApiResponse } from 'next';
 import { createOrder, OrderError } from '@/server/orders';
+import { startPayment } from '@/server/payments/payments';
+import { requestBase } from '@/server/payments/requestBase';
+import { PaymentError } from '@/server/payments/provider';
 
 // Не більше 5 замовлень з однієї IP за 10 хвилин — захист від спаму
 const RATE_LIMIT = 5;
@@ -44,6 +47,16 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
 		});
 
 		recentOrders.get(ip)?.push(Date.now());
+		// Онлайн-оплата: одразу створюємо платіж у сервісі. Якщо не вийшло — замовлення все одно прийняте,
+		// покупець зможе спробувати ще раз або оплатити за реквізитами
+		if (result.payment.online) {
+			try {
+				result.payUrl = (await startPayment(result.orderId, result.payment.token, requestBase(req))).url;
+			} catch (error) {
+				console.error(`Payment start for order ${result.orderId} failed:`, error);
+				result.payError = error instanceof PaymentError ? error.message : 'Не вдалося перейти до оплати';
+			}
+		}
 		res.status(201).json(result);
 	} catch (error) {
 		if (error instanceof OrderError) {

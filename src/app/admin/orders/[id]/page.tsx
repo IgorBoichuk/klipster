@@ -6,6 +6,8 @@ import { Alert, Button, buttonClass, Card, Field, inputClass, PageHeader, Spinne
 import { cn, formatDateTime, formatPrice } from '@/config';
 import { OrderStatusSelect } from '@/shared/admin/OrderStatusSelect';
 import { CarrierBadge } from '@/shared/admin/CarrierBadge';
+import { PaymentCard } from '@/shared/admin/PaymentCard';
+import { PaymentStatusBadge } from '@/shared/admin/PaymentBadge';
 import type { OrderDetails } from '@/types/orders';
 import type { OrderShipment, ShipmentParams } from '@/types/shipping';
 
@@ -87,9 +89,7 @@ const ShipmentCard = ({ order, onChanged, onReload }: { order: OrderDetails; onC
 						{order.tracking ? (
 							<>
 								{order.tracking.text || order.tracking.code}{' '}
-								<span className='text-xs 3xl:text-base text-slate-500'>
-									(перевірено {formatDateTime(order.tracking.checkedAt)})
-								</span>
+								<span className='text-xs 3xl:text-base text-slate-500'>(перевірено {formatDateTime(order.tracking.checkedAt)})</span>
 							</>
 						) : (
 							<span className='text-slate-500'>ще не перевірявся — оновлюється автоматично кожні 30 хв</span>
@@ -266,6 +266,9 @@ const AdminOrder = ({ params }: { params: Promise<{ id: string }> }) => {
 							className='w-auto text-slate-900'
 						/>
 					</span>
+					<span className='flex items-center gap-2'>
+						Оплата: <PaymentStatusBadge status={order.payment.status} className='text-sm 3xl:text-lg' />
+					</span>
 				</div>
 			</PageHeader>
 			{actionError && <Alert>{actionError}</Alert>}
@@ -282,7 +285,7 @@ const AdminOrder = ({ params }: { params: Promise<{ id: string }> }) => {
 							</a>
 						</Row>
 						{order.email && <Row label='Email'>{order.email}</Row>}
-						<Row label='Оплата'>{order.paymentMethod}</Row>
+						<Row label='Оплата'>{order.payment.methodName}</Row>
 						{order.comment && <Row label='Коментар'>{order.comment}</Row>}
 					</div>
 				</Card>
@@ -343,7 +346,12 @@ const AdminOrder = ({ params }: { params: Promise<{ id: string }> }) => {
 													{item.name}
 												</Link>
 												<div className='text-xs 3xl:text-base text-slate-500'>Артикул: {item.sku || '—'}</div>
-												<div className={cn('text-xs 3xl:text-base', item.stock === null ? 'text-slate-500' : item.stock > 0 ? 'text-green-700' : 'text-red-600')}>
+												<div
+													className={cn(
+														'text-xs 3xl:text-base',
+														item.stock === null ? 'text-slate-500' : item.stock > 0 ? 'text-green-700' : 'text-red-600'
+													)}
+												>
 													В наявності: {item.stock === null ? 'товар видалено' : `${item.stock} шт.`}
 												</div>
 											</div>
@@ -367,6 +375,8 @@ const AdminOrder = ({ params }: { params: Promise<{ id: string }> }) => {
 					</table>
 				</div>
 			</Card>
+
+			<PaymentCard order={order} onChanged={setOrder} />
 
 			<ShipmentCard order={order} onChanged={setOrder} onReload={reload} />
 

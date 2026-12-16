@@ -164,6 +164,43 @@ const TABLES = [
 		UNIQUE KEY slug (slug)
 	) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`,
 
+	// Оплата замовлення: спосіб, статус, дані платежу з сервісу. reference — номер платежу в сервісі (для повторних спроб — новий)
+	`CREATE TABLE IF NOT EXISTS klip_order_payment (
+		order_id INT NOT NULL,
+		method VARCHAR(20) NOT NULL,
+		status VARCHAR(20) NOT NULL,
+		reference VARCHAR(64) NOT NULL DEFAULT '',
+		invoice_id VARCHAR(100) NOT NULL DEFAULT '',
+		token CHAR(32) NOT NULL,
+		amount DECIMAL(15,2) NOT NULL,
+		provider_status VARCHAR(40) NOT NULL DEFAULT '',
+		details TEXT NULL,
+		auto_receipt TINYINT(1) NOT NULL DEFAULT 0,
+		attempts INT NOT NULL DEFAULT 0,
+		paid_at DATETIME NULL,
+		checked_at DATETIME NULL,
+		created_at DATETIME NOT NULL,
+		updated_at DATETIME NOT NULL,
+		PRIMARY KEY (order_id),
+		KEY reference (reference),
+		KEY invoice_id (invoice_id)
+	) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`,
+
+	// Фіскальні чеки Checkbox. receipt_id генеруємо самі (UUID) — повторний запит з тим самим id не створить другий чек
+	`CREATE TABLE IF NOT EXISTS klip_order_receipt (
+		order_id INT NOT NULL,
+		receipt_id CHAR(36) NOT NULL,
+		status VARCHAR(20) NOT NULL,
+		fiscal_code VARCHAR(64) NOT NULL DEFAULT '',
+		tax_url VARCHAR(500) NOT NULL DEFAULT '',
+		error VARCHAR(1000) NOT NULL DEFAULT '',
+		created_by VARCHAR(64) NOT NULL DEFAULT '',
+		created_at DATETIME NOT NULL,
+		updated_at DATETIME NOT NULL,
+		PRIMARY KEY (order_id),
+		UNIQUE KEY receipt_id (receipt_id)
+	) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`,
+
 	// SEO-поля товару, яких немає в OpenCart (alt головного фото)
 	`CREATE TABLE IF NOT EXISTS klip_product_seo (
 		product_id INT NOT NULL,

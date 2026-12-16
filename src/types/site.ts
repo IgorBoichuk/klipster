@@ -1,4 +1,5 @@
 // Налаштування сайту з адмінки (публічні: усе це показується на сайті)
+import type { PublicPaymentOption } from './payments';
 
 export interface SiteSettings {
 	companyName: string;
@@ -30,6 +31,7 @@ export interface PublicSite {
 	settings: SiteSettings;
 	menu: MenuItem[];
 	shipping: { novaposhta: boolean; ukrposhta: boolean }; // служби доставки, доступні покупцям
+	payments: PublicPaymentOption[]; // способи оплати, доступні покупцям
 }
 
 export interface SitePage {
