@@ -7,7 +7,7 @@ import { Alert, Button, inputClass, PageHeader, Spinner } from '@/shared/admin/u
 import { Pagination } from '@/shared/Pagination';
 import { OrderStatusSelect } from '@/shared/admin/OrderStatusSelect';
 import { CarrierBadge } from '@/shared/admin/CarrierBadge';
-import { formatPrice } from '@/config';
+import { formatDateTime, formatPrice } from '@/config';
 import type { OrderList } from '@/types/orders';
 
 const AdminOrders = () => {
@@ -80,7 +80,7 @@ const AdminOrders = () => {
 							<thead className='bg-slate-50 text-left text-slate-600'>
 								<tr>
 									<th className='px-3 py-2 font-medium'>№</th>
-									<th className='px-3 py-2 font-medium'>Дата</th>
+									<th className='px-3 py-2 font-medium'>Дата і час</th>
 									<th className='px-3 py-2 font-medium'>Покупець</th>
 									<th className='px-3 py-2 font-medium'>Сума</th>
 									<th className='px-3 py-2 font-medium'>Статус</th>
@@ -97,10 +97,7 @@ const AdminOrders = () => {
 											</Link>
 										</td>
 										<td className='px-3 py-2 whitespace-nowrap'>
-											{new Date(order.date).toLocaleString('uk-UA', {
-												dateStyle: 'short',
-												timeStyle: 'short',
-											})}
+											{formatDateTime(order.date)}
 										</td>
 										<td className='px-3 py-2'>
 											{order.customer}

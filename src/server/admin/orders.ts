@@ -10,6 +10,7 @@ import { getShippingSettings } from '../shipping/settings';
 import { escapeLike, LANGUAGE_ID, toNumber } from './common';
 import { getOrderStatusOptions } from './orderStatuses';
 import { imageUrl } from '../catalog';
+import { fromDbTime } from '../dbTime';
 import type { OrderDetails, OrderList } from '@/types/orders';
 import type { Carrier, OrderDelivery, OrderShipment, ShipmentParams } from '@/types/shipping';
 
@@ -57,7 +58,7 @@ export const listOrders = async ({ page = 1, query = '', statusId = 0 }: { page?
 	return {
 		items: rows.map(row => ({
 			id: toNumber(row.id),
-			date: row.date.toISOString(),
+			date: fromDbTime(row.date),
 			customer: `${decodeText(row.lastname)} ${decodeText(row.firstname)}`.trim(),
 			telephone: row.telephone,
 			total: toNumber(row.total),
@@ -167,7 +168,7 @@ export const loadShipment = async (orderId: number): Promise<OrderShipment | nul
 		SELECT carrier, number, ref, cost, created_at AS createdAt, created_by AS createdBy FROM klip_order_shipment WHERE order_id = ${orderId}`;
 	const row = rows[0];
 	return row
-		? { carrier: row.carrier as Carrier, number: row.number, ref: row.ref, cost: row.cost === null ? null : toNumber(row.cost), createdAt: row.createdAt.toISOString(), createdBy: row.createdBy }
+		? { carrier: row.carrier as Carrier, number: row.number, ref: row.ref, cost: row.cost === null ? null : toNumber(row.cost), createdAt: fromDbTime(row.createdAt), createdBy: row.createdBy }
 		: null;
 };
 
@@ -198,7 +199,7 @@ export const getOrder = async (id: number): Promise<OrderDetails> => {
 	const total = toNumber(order.total);
 	return {
 		id: toNumber(order.id),
-		date: order.date.toISOString(),
+		date: fromDbTime(order.date),
 		statusId: toNumber(order.statusId),
 		status: order.status ?? '—',
 		firstname: decodeText(order.firstname),
@@ -222,11 +223,11 @@ export const getOrder = async (id: number): Promise<OrderDetails> => {
 			price: toNumber(item.price),
 			total: toNumber(item.total),
 		})),
-		history: history.map(item => ({ date: item.date.toISOString(), status: item.status ?? '—', comment: item.comment })),
+		history: history.map(item => ({ date: fromDbTime(item.date), status: item.status ?? '—', comment: item.comment })),
 		delivery,
 		deliveryProblem: problem,
 		shipment,
-		tracking: shipment && tracking[0] ? { code: tracking[0].code, text: tracking[0].text, checkedAt: tracking[0].checkedAt.toISOString() } : null,
+		tracking: shipment && tracking[0] ? { code: tracking[0].code, text: tracking[0].text, checkedAt: fromDbTime(tracking[0].checkedAt) } : null,
 		options,
 		defaults: delivery ? await defaultParams(delivery, total) : null,
 	};

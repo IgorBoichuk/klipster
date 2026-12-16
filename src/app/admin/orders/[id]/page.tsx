@@ -3,7 +3,7 @@ import { use, useEffect, useState } from 'react';
 import Link from 'next/link';
 import { adminFetch, useAdminData } from '@/shared/admin/api';
 import { Alert, Button, buttonClass, Card, Field, inputClass, PageHeader, Spinner } from '@/shared/admin/ui';
-import { cn, formatPrice } from '@/config';
+import { cn, formatDateTime, formatPrice } from '@/config';
 import { OrderStatusSelect } from '@/shared/admin/OrderStatusSelect';
 import { CarrierBadge } from '@/shared/admin/CarrierBadge';
 import type { OrderDetails } from '@/types/orders';
@@ -88,7 +88,7 @@ const ShipmentCard = ({ order, onChanged, onReload }: { order: OrderDetails; onC
 							<>
 								{order.tracking.text || order.tracking.code}{' '}
 								<span className='text-xs 3xl:text-base text-slate-500'>
-									(перевірено {new Date(order.tracking.checkedAt).toLocaleString('uk-UA')})
+									(перевірено {formatDateTime(order.tracking.checkedAt)})
 								</span>
 							</>
 						) : (
@@ -96,7 +96,7 @@ const ShipmentCard = ({ order, onChanged, onReload }: { order: OrderDetails; onC
 						)}
 					</Row>
 					<Row label='Створено'>
-						{new Date(shipment.createdAt).toLocaleString('uk-UA')} {shipment.createdBy && `(${shipment.createdBy})`}
+						{formatDateTime(shipment.createdAt)} {shipment.createdBy && `(${shipment.createdBy})`}
 					</Row>
 					<div className='flex flex-wrap gap-2 pt-2'>
 						<a href={`/api/admin/orders/${order.id}/label?kind=document`} target='_blank' rel='noopener' className={buttonClass('primary')}>
@@ -248,7 +248,9 @@ const AdminOrder = ({ params }: { params: Promise<{ id: string }> }) => {
 				}
 			>
 				<div className='flex flex-wrap items-center gap-3 text-sm 3xl:text-lg text-slate-500'>
-					<span>{new Date(order.date).toLocaleString('uk-UA')}</span>
+					<span>
+						Створено: <span className='font-medium text-slate-800'>{formatDateTime(order.date)}</span>
+					</span>
 					<span className='flex items-center gap-2'>
 						Статус:
 						<OrderStatusSelect
@@ -373,7 +375,7 @@ const AdminOrder = ({ params }: { params: Promise<{ id: string }> }) => {
 					<ul className='grid gap-2 text-sm 3xl:text-lg'>
 						{order.history.map((item, index) => (
 							<li key={index} className={cn('grid gap-1 sm:grid-cols-[180px_160px_1fr]')}>
-								<span className='text-slate-500'>{new Date(item.date).toLocaleString('uk-UA')}</span>
+								<span className='text-slate-500'>{formatDateTime(item.date)}</span>
 								<span className='font-medium'>{item.status}</span>
 								<span>{item.comment}</span>
 							</li>

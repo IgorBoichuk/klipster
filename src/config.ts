@@ -33,6 +33,10 @@ export const cn = (...classes: Array<string | false | null | undefined>) => clas
 export const formatMoney = (value: number) =>
 	(Math.round(value * 100) / 100).toLocaleString('uk-UA', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
+/** ISO-дата → «15.12.2026, 17:36» */
+export const formatDateTime = (value: string) =>
+	new Date(value).toLocaleString('uk-UA', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+
 export const formatPrice = (price: number) =>
 	price > 0 ? `${price.toLocaleString('uk-UA', { maximumFractionDigits: 2 })} грн` : 'Ціну уточнюйте';
 

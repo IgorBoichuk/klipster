@@ -8,6 +8,7 @@ import { AdminError } from './adminAuth';
 import { cached, invalidateCache } from './cache';
 import { ensureSiteTables } from './schema';
 import { bool, int, KEYWORD_PATTERN, slugify, str } from './admin/common';
+import { fromDbTimeOrNull } from './dbTime';
 import type { MenuItem, SitePage } from '@/types/site';
 
 // Адреси, які вже зайняті розділами сайту
@@ -90,7 +91,7 @@ const toPage = (row: PageRow): SitePage => ({
 	status: Boolean(Number(row.status)),
 	showInMenu: Boolean(Number(row.showInMenu)),
 	sortOrder: Number(row.sortOrder),
-	updatedAt: row.updatedAt ? new Date(row.updatedAt).toISOString() : null,
+	updatedAt: fromDbTimeOrNull(row.updatedAt),
 });
 
 const loadPages = async () => {
