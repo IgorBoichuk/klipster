@@ -755,6 +755,16 @@ const DESCRIPTION_COLUMN_SQL: Partial<Record<keyof ProductState, string>> = {
 	metaDescription: 'meta_description',
 	metaH1: 'meta_h1',
 };
+/**
+ * Назва колонки для SQL лише з білого списку: власний ключ мапи (не "constructor" тощо з прототипу)
+ * і тільки латиниця, цифри й підкреслення — у запит вона вставляється як є, без параметра.
+ */
+const columnOf = (map: Partial<Record<keyof ProductState, string>>, key: string): string | undefined => {
+	if (!Object.hasOwn(map, key)) return undefined;
+	const column = map[key as keyof ProductState];
+	return column && /^[a-z][a-z0-9_]*$/.test(column) ? column : undefined;
+};
+
 const sqlValue = (value: unknown) => (typeof value === 'boolean' ? (value ? 1 : 0) : value);
 
 const applyUpdate = async (id: number, change: Change, refs: Refs) => {
@@ -764,13 +774,13 @@ const applyUpdate = async (id: number, change: Change, refs: Refs) => {
 
 	await withConnection(async tx => {
 		const productSets = Object.entries(product)
-			.filter(([key]) => PRODUCT_COLUMN_SQL[key as keyof ProductState])
-			.map(([key, value]) => Prisma.sql`${Prisma.raw(PRODUCT_COLUMN_SQL[key as keyof ProductState]!)} = ${sqlValue(value)}`);
+			.filter(([key]) => columnOf(PRODUCT_COLUMN_SQL, key))
+			.map(([key, value]) => Prisma.sql`${Prisma.raw(columnOf(PRODUCT_COLUMN_SQL, key)!)} = ${sqlValue(value)}`);
 		await tx.$executeRaw`UPDATE oc_product SET ${Prisma.join([...productSets, Prisma.sql`date_modified = NOW()`])} WHERE product_id = ${id}`;
 
 		const descriptionSets = Object.entries(product)
-			.filter(([key]) => DESCRIPTION_COLUMN_SQL[key as keyof ProductState])
-			.map(([key, value]) => Prisma.sql`${Prisma.raw(DESCRIPTION_COLUMN_SQL[key as keyof ProductState]!)} = ${value}`);
+			.filter(([key]) => columnOf(DESCRIPTION_COLUMN_SQL, key))
+			.map(([key, value]) => Prisma.sql`${Prisma.raw(columnOf(DESCRIPTION_COLUMN_SQL, key)!)} = ${value}`);
 		if (descriptionSets.length) {
 			await tx.$executeRaw`
 				INSERT IGNORE INTO oc_product_description
@@ -862,8 +872,8 @@ const simpleProductUpdate = (change: Change, refs: Refs): Array<[string, unknown
 	if (change.manufacturerId !== undefined) product.manufacturerId = change.manufacturerId;
 	if (change.manufacturer) product.manufacturerId = refs.manufacturers.get(change.manufacturer.toLowerCase());
 	const entries = Object.entries(product);
-	if (!entries.length || entries.some(([key, value]) => !PRODUCT_COLUMN_SQL[key as keyof ProductState] || value === undefined)) return null;
-	return entries.map(([key, value]) => [PRODUCT_COLUMN_SQL[key as keyof ProductState]!, sqlValue(value)]);
+	if (!entries.length || entries.some(([key, value]) => !columnOf(PRODUCT_COLUMN_SQL, key) || value === undefined)) return null;
+	return entries.map(([key, value]) => [columnOf(PRODUCT_COLUMN_SQL, key)!, sqlValue(value)]);
 };
 
 const BATCH_SIZE = 500;

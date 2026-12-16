@@ -3,6 +3,7 @@ import prisma from '../../../prisma/lib/prisma';
 import { AdminError, deleteUserSessions, hashPassword, verifyPassword, type SessionUser } from '../adminAuth';
 import { ensureSiteTables } from '../schema';
 import { bool, str } from './common';
+import { fromDbTimeOrNull } from '../dbTime';
 import type { AdminUser } from '@/types/admin';
 
 const MIN_PASSWORD = 8;
@@ -35,7 +36,7 @@ const ensureLoginFree = async (login: string, exceptUserId = 0) => {
 	if (rows.length) throw new AdminError(`Логін «${login}» вже зайнятий`, 409);
 };
 
-const toIso = (value: Date | null) => (value ? new Date(value).toISOString() : null);
+const toIso = fromDbTimeOrNull;
 
 export const listUsers = async (): Promise<AdminUser[]> => {
 	await ensureSiteTables();
