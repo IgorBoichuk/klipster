@@ -20,8 +20,8 @@ export const IMAGE_ACCEPT = 'image/webp,image/jpeg,image/png,image/avif,image/gi
 
 const storageDir = () => path.resolve(process.env.IMAGE_STORAGE_DIR || path.join(process.cwd(), 'storage', 'images'));
 
-// Папки зі статикою сайту (public/images/…) — щоб фото товарів їх не перекривали
-const RESERVED_FOLDERS = new Set(['avatar', 'loaders']);
+// Папки зі статикою сайту (public/images/…) і банерів головної — щоб фото товарів їх не перекривали
+const RESERVED_FOLDERS = new Set(['avatar', 'loaders', 'banners']);
 const DEFAULT_FOLDER = 'tovary';
 
 export const IMAGE_TYPES = {
@@ -53,7 +53,10 @@ export const detectImageType = (data: Buffer): ImageExtension | null => {
 
 /** Назва папки категорії латиницею: «Кліпси» → klipsy */
 export const imageFolder = (categoryName: string | null | undefined) => {
-	const slug = slugify((categoryName ?? '').replace(/&[a-z0-9#]+;/gi, ' ')).slice(0, 60).replace(/-+$/, '') || DEFAULT_FOLDER;
+	const slug =
+		slugify((categoryName ?? '').replace(/&[a-z0-9#]+;/gi, ' '))
+			.slice(0, 60)
+			.replace(/-+$/, '') || DEFAULT_FOLDER;
 	return RESERVED_FOLDERS.has(slug) ? `${slug}-tovary` : slug;
 };
 
@@ -69,7 +72,11 @@ const resolveStored = (segments: string[]) => {
 
 export const readStoredImage = async (segments: string[]) => {
 	const file = resolveStored(segments);
-	const extension = path.extname(segments[1] ?? '').slice(1).toLowerCase().replace('jpeg', 'jpg') as ImageExtension;
+	const extension = path
+		.extname(segments[1] ?? '')
+		.slice(1)
+		.toLowerCase()
+		.replace('jpeg', 'jpg') as ImageExtension;
 	if (!file || !IMAGE_TYPES[extension]) return null;
 	try {
 		return { data: await readFile(file), mime: IMAGE_TYPES[extension] };

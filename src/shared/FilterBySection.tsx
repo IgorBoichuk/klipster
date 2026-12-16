@@ -21,11 +21,7 @@ const FilterBySection = ({ sections, activeSlug }: FilterBySectionProps) => {
 				Всі категорії
 			</Link>
 			{sections.map(section => (
-				<Link
-					key={section.id}
-					href={`/categories?section=${encodeURIComponent(section.slug)}`}
-					className={buttonClass(activeSlug === section.slug)}
-				>
+				<Link key={section.id} href={`/categories/${encodeURIComponent(section.slug)}`} className={buttonClass(activeSlug === section.slug)}>
 					{section.name}
 				</Link>
 			))}

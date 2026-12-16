@@ -4,6 +4,23 @@ import { useAdminData } from '@/shared/admin/api';
 import { Alert, buttonClass, Card, PageHeader, Spinner, StatusBadge } from '@/shared/admin/ui';
 import type { SitePage } from '@/types/site';
 
+// Вбудовані частини сайту з власними налаштуваннями — завжди на початку списку
+const BUILT_IN = [
+	{ href: '/admin/pages/home', title: 'Головна сторінка', hint: 'Банер, розділи каталогу, рекомендовані товари, опис компанії', address: '/' },
+	{
+		href: '/admin/pages/header',
+		title: 'Хедер',
+		hint: 'Шапка: розміри, кольори, пошук, іконки, меню, смуга-оголошення',
+		address: 'на всіх сторінках',
+	},
+	{
+		href: '/admin/pages/footer',
+		title: 'Футер',
+		hint: 'Підвал: розміри, кольори, блоки, текст, копірайт, кнопка «Нагору»',
+		address: 'на всіх сторінках',
+	},
+];
+
 const AdminPages = () => {
 	const { data, error } = useAdminData<SitePage[]>('/pages');
 
@@ -17,7 +34,7 @@ const AdminPages = () => {
 					</Link>
 				}
 			>
-				<p className='text-sm 3xl:text-lg text-slate-500'>Текстові сторінки сайту: оплата і доставка, контакти, про нас…</p>
+				<p className='text-sm 3xl:text-lg text-slate-500'>Головна, хедер, футер і текстові сторінки сайту: оплата і доставка, контакти, про нас…</p>
 			</PageHeader>
 			{error && <Alert>{error}</Alert>}
 			{!data ? (
@@ -34,6 +51,21 @@ const AdminPages = () => {
 							</tr>
 						</thead>
 						<tbody>
+							{BUILT_IN.map(item => (
+								<tr key={item.href} className='border-t border-slate-100 bg-amber-50/40'>
+									<td className='py-2 pr-3'>
+										<Link href={item.href} className='font-medium text-amber-700 hover:underline'>
+											{item.title}
+										</Link>
+										<p className='text-xs 3xl:text-base text-slate-500'>{item.hint}</p>
+									</td>
+									<td className='py-2 pr-3 text-slate-600'>{item.address}</td>
+									<td className='py-2 pr-3'>—</td>
+									<td className='py-2 pr-3'>
+										<StatusBadge on />
+									</td>
+								</tr>
+							))}
 							{data.map(page => (
 								<tr key={page.id} className='border-t border-slate-100'>
 									<td className='py-2 pr-3'>
@@ -55,7 +87,7 @@ const AdminPages = () => {
 							{data.length === 0 && (
 								<tr>
 									<td colSpan={4} className='py-6 text-center text-slate-500'>
-										Сторінок ще немає
+										Інших сторінок ще немає
 									</td>
 								</tr>
 							)}
