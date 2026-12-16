@@ -5,14 +5,14 @@ import { useRequest } from '@/app/hooks/useRequest';
 import { fetchRecommended } from '@/helpers/api';
 
 // Популярні товари в наявності з бази
-export const RecommendedProducts = ({ title }: { title: string }) => {
-	const { data: products } = useRequest(signal => fetchRecommended(6, signal), []);
+export const RecommendedProducts = ({ title, count = 6 }: { title: string; count?: number }) => {
+	const { data: products } = useRequest(signal => fetchRecommended(count, signal), [count]);
 
 	if (!products?.length) return null;
 
 	return (
 		<div>
-			<SectionTitle title={title} />
+			{title && <SectionTitle title={title} />}
 			<ul className='grid grid-cols-3 md:grid-cols-5 lg:grid-cols-6 gap-4 3xl:gap-8'>
 				{products.map(product => (
 					<li key={product.id}>

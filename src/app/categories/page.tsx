@@ -1,5 +1,6 @@
 import { Suspense } from 'react';
 import type { Metadata } from 'next';
+import { permanentRedirect } from 'next/navigation';
 import { CategoriesView } from './CategoriesView';
 
 export const metadata: Metadata = {
@@ -8,7 +9,16 @@ export const metadata: Metadata = {
 	alternates: { canonical: '/categories' },
 };
 
-export default function CategoriesPage() {
+interface PageProps {
+	searchParams: Promise<Record<string, string | string[] | undefined>>;
+}
+
+export default async function CategoriesPage({ searchParams }: PageProps) {
+	// Старі посилання /categories?section=<розділ> — одразу на сторінку розділу з товарами
+	const section = (await searchParams).section;
+	const slug = Array.isArray(section) ? section[0] : section;
+	if (slug) permanentRedirect(`/categories/${encodeURIComponent(slug)}`);
+
 	return (
 		<Suspense>
 			<CategoriesView />

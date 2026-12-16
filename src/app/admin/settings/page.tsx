@@ -1,4 +1,5 @@
 'use client';
+import Link from 'next/link';
 import { useEffect, useMemo, useState, type ChangeEvent, type FormEvent } from 'react';
 import { adminFetch, useAdminData } from '@/shared/admin/api';
 import { Alert, Button, Card, Field, inputClass, PageHeader, Spinner } from '@/shared/admin/ui';
@@ -40,7 +41,14 @@ const AdminSettings = () => {
 
 	const text = (key: TextKey, label: string, options: { hint?: string; placeholder?: string; maxLength?: number; className?: string } = {}) => (
 		<Field label={label} hint={options.hint} htmlFor={key} className={options.className}>
-			<input id={key} value={form[key] ?? ''} onChange={e => set(key, e.target.value)} className={inputClass} placeholder={options.placeholder} maxLength={options.maxLength ?? 255} />
+			<input
+				id={key}
+				value={form[key] ?? ''}
+				onChange={e => set(key, e.target.value)}
+				className={inputClass}
+				placeholder={options.placeholder}
+				maxLength={options.maxLength ?? 255}
+			/>
 		</Field>
 	);
 
@@ -98,7 +106,11 @@ const AdminSettings = () => {
 			<Card title='Компанія'>
 				<div className='grid gap-3 md:grid-cols-2'>
 					{text('companyName', 'Назва компанії', { maxLength: 100 })}
-					{text('siteUrl', 'Адреса сайту', { placeholder: 'https://example.com', hint: 'Для canonical, sitemap.xml і Open Graph. Порожнє — визначається автоматично', maxLength: 200 })}
+					{text('siteUrl', 'Адреса сайту', {
+						placeholder: 'https://example.com',
+						hint: 'Для canonical, sitemap.xml і Open Graph. Порожнє — визначається автоматично',
+						maxLength: 200,
+					})}
 					<Field label='Логотип' hint='PNG, JPG, WEBP або SVG до 2 МБ. Без логотипу — стандартний' className='md:col-span-2'>
 						<div className='flex flex-wrap items-center gap-3'>
 							<div className='flex h-20 w-48 items-center justify-center rounded-lg bg-slate-800 p-2'>
@@ -107,7 +119,13 @@ const AdminSettings = () => {
 							</div>
 							<label className='inline-flex cursor-pointer items-center rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm 3xl:text-lg hover:bg-slate-50'>
 								{isUploading ? 'Завантаження…' : 'Завантажити файл'}
-								<input type='file' accept='image/png,image/jpeg,image/webp,image/avif,image/svg+xml,image/gif' className='sr-only' onChange={uploadLogo} disabled={isUploading} />
+								<input
+									type='file'
+									accept='image/png,image/jpeg,image/webp,image/avif,image/svg+xml,image/gif'
+									className='sr-only'
+									onChange={uploadLogo}
+									disabled={isUploading}
+								/>
 							</label>
 							{form.logo && (
 								<Button variant='ghost' onClick={() => set('logo', null)}>
@@ -116,17 +134,28 @@ const AdminSettings = () => {
 							)}
 						</div>
 					</Field>
-					<Field label='Про компанію (HTML)' hint='Блок на головній сторінці' htmlFor='aboutHtml' className='md:col-span-2'>
-						<textarea id='aboutHtml' value={form.aboutHtml} onChange={e => set('aboutHtml', e.target.value)} rows={6} className={`${inputClass} font-mono`} />
-					</Field>
 				</div>
 			</Card>
 
-			<Card title='Головна сторінка — SEO'>
+			<Card
+				title='Головна сторінка — SEO'
+				actions={
+					<Link href='/admin/pages/home' className='text-sm 3xl:text-lg text-amber-700 hover:underline'>
+						Банер, розділи й опис компанії →
+					</Link>
+				}
+			>
 				<div className='grid gap-3'>
 					{text('homeTitle', 'Meta title')}
 					<Field label='Meta description' htmlFor='homeDescription'>
-						<textarea id='homeDescription' value={form.homeDescription} onChange={e => set('homeDescription', e.target.value)} rows={3} className={inputClass} maxLength={500} />
+						<textarea
+							id='homeDescription'
+							value={form.homeDescription}
+							onChange={e => set('homeDescription', e.target.value)}
+							rows={3}
+							className={inputClass}
+							maxLength={500}
+						/>
 					</Field>
 				</div>
 			</Card>
@@ -149,10 +178,24 @@ const AdminSettings = () => {
 					{text('requisitesTaxId', 'РНОКПП / ЄДРПОУ', { maxLength: 20 })}
 					<div />
 					<Field label='Мінімальна сума замовлення, грн' htmlFor='minOrderSum'>
-						<input id='minOrderSum' type='number' min={0} value={form.minOrderSum} onChange={e => set('minOrderSum', Number(e.target.value))} className={inputClass} />
+						<input
+							id='minOrderSum'
+							type='number'
+							min={0}
+							value={form.minOrderSum}
+							onChange={e => set('minOrderSum', Number(e.target.value))}
+							className={inputClass}
+						/>
 					</Field>
 					<Field label='Безкоштовна доставка від, грн' htmlFor='freeShippingFrom'>
-						<input id='freeShippingFrom' type='number' min={0} value={form.freeShippingFrom} onChange={e => set('freeShippingFrom', Number(e.target.value))} className={inputClass} />
+						<input
+							id='freeShippingFrom'
+							type='number'
+							min={0}
+							value={form.freeShippingFrom}
+							onChange={e => set('freeShippingFrom', Number(e.target.value))}
+							className={inputClass}
+						/>
 					</Field>
 				</div>
 			</Card>

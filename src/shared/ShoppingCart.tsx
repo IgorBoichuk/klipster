@@ -20,12 +20,7 @@ export const ShoppingCart = () => {
 
 	return (
 		<div>
-			<button
-				type='button'
-				onClick={openCart}
-				aria-label='Кошик'
-				className='relative block w-6 h-6 lg:w-8 lg:h-8 3xl:w-11 3xl:h-11'
-			>
+			<button type='button' onClick={openCart} aria-label='Кошик' data-icon className='relative block w-6 h-6 lg:w-8 lg:h-8 3xl:w-11 3xl:h-11'>
 				<Image src={Cart} fill alt='' />
 				{partsInCart.length > 0 && (
 					<span className='absolute -top-2 -right-4 w-6 h-6 3xl:w-8 3xl:h-8 3xl:text-lg rounded-full bg-cyellow text-cblack'>
@@ -53,13 +48,7 @@ export const ShoppingCart = () => {
 							<div className='flex-1 overflow-y-auto grid gap-2 3xl:gap-4 content-start'>
 								{partsInCart.map(part => (
 									<div key={part.id} className='grid grid-cols-2 pb-2 border-b border-b-cdarkgray items-center'>
-										<Image
-											src={part.image}
-											alt={part.title}
-											width={500}
-											height={500}
-											className='rounded-lg drop-shadow-md w-32 3xl:w-48'
-										/>
+										<Image src={part.image} alt={part.title} width={500} height={500} className='rounded-lg drop-shadow-md w-32 3xl:w-48' />
 
 										<div className='flex flex-col gap-2 pl-2'>
 											<h2 className='text-sm 3xl:text-xl font-medium'>{part.title}</h2>

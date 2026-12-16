@@ -12,6 +12,7 @@ interface NavItem {
 	href: string;
 	label: string;
 	exact?: boolean; // активний лише на цій адресі, не на вкладених
+	match?: RegExp; // активний на адресах, що підходять під шаблон (замість звичайного правила)
 	badge?: 'newOrders'; // лічильник біля назви
 	children?: NavItem[]; // пункт-група: розгортається, а не відкриває сторінку
 }
@@ -48,7 +49,16 @@ const NAV: NavItem[] = [
 				],
 			},
 			{ href: '/admin/settings/checkbox', label: 'Чеки (Checkbox)' },
-			{ href: '/admin/pages', label: 'Сторінки' },
+			{
+				href: '/admin/pages',
+				label: 'Сторінки',
+				children: [
+					{ href: '/admin/pages', label: 'Усі сторінки', match: /^\/admin\/pages(\/(\d+|new))?$/ },
+					{ href: '/admin/pages/home', label: 'Головна сторінка' },
+					{ href: '/admin/pages/header', label: 'Хедер' },
+					{ href: '/admin/pages/footer', label: 'Футер' },
+				],
+			},
 			{ href: '/admin/users', label: 'Користувачі' },
 		],
 	},
@@ -58,9 +68,11 @@ const NAV: NavItem[] = [
 const isActive = (item: NavItem, pathname: string): boolean =>
 	item.children
 		? item.children.some(child => isActive(child, pathname))
-		: item.exact
-			? pathname === item.href
-			: pathname === item.href || pathname.startsWith(`${item.href}/`);
+		: item.match
+			? item.match.test(pathname)
+			: item.exact
+				? pathname === item.href
+				: pathname === item.href || pathname.startsWith(`${item.href}/`);
 
 /** Пункт меню; група розгортається кліком і відкрита, поки ви в її розділі */
 /** Кількість нових замовлень: раз на хвилину, при переходах і після зміни статусу */
@@ -85,7 +97,19 @@ const useNewOrdersCount = (enabled: boolean, pathname: string) => {
 	return count;
 };
 
-const NavEntry = ({ item, pathname, depth, onNavigate, newOrders }: { item: NavItem; pathname: string; depth: number; onNavigate: () => void; newOrders: number }) => {
+const NavEntry = ({
+	item,
+	pathname,
+	depth,
+	onNavigate,
+	newOrders,
+}: {
+	item: NavItem;
+	pathname: string;
+	depth: number;
+	onNavigate: () => void;
+	newOrders: number;
+}) => {
 	const inside = isActive(item, pathname);
 	const [open, setOpen] = useState(inside);
 	useEffect(() => {
@@ -108,7 +132,17 @@ const NavEntry = ({ item, pathname, depth, onNavigate, newOrders }: { item: NavI
 						▶
 					</span>
 				</button>
-				{open && item.children.map(child => <NavEntry key={child.href + child.label} item={child} pathname={pathname} depth={depth + 1} onNavigate={onNavigate} newOrders={newOrders} />)}
+				{open &&
+					item.children.map(child => (
+						<NavEntry
+							key={child.href + child.label}
+							item={child}
+							pathname={pathname}
+							depth={depth + 1}
+							onNavigate={onNavigate}
+							newOrders={newOrders}
+						/>
+					))}
 			</div>
 		);
 	}
@@ -117,7 +151,12 @@ const NavEntry = ({ item, pathname, depth, onNavigate, newOrders }: { item: NavI
 			href={item.href}
 			onClick={onNavigate}
 			aria-current={inside ? 'page' : undefined}
-			className={cn('flex items-center justify-between gap-2 rounded-lg py-2 hover:bg-white/10', indent, size, inside && 'bg-white/15 text-amber-300')}
+			className={cn(
+				'flex items-center justify-between gap-2 rounded-lg py-2 hover:bg-white/10',
+				indent,
+				size,
+				inside && 'bg-white/15 text-amber-300'
+			)}
 		>
 			{item.label}
 			{item.badge === 'newOrders' && newOrders > 0 && (
@@ -190,7 +229,10 @@ const SignedInShell = ({ pathname, children }: { pathname: string; children: Rea
 							{me.name} <span className='text-white/50'>({me.login})</span>
 						</Link>
 					)}
-					{!mustChange && NAV.map(item => <NavEntry key={item.href} item={item} pathname={pathname} depth={0} onNavigate={() => setMenuOpen(false)} newOrders={newOrders} />)}
+					{!mustChange &&
+						NAV.map(item => (
+							<NavEntry key={item.href} item={item} pathname={pathname} depth={0} onNavigate={() => setMenuOpen(false)} newOrders={newOrders} />
+						))}
 					<hr className='my-3 border-white/10' />
 					<Link href='/' target='_blank' className='rounded-lg px-3 py-2 text-sm text-white/70 hover:bg-white/10'>
 						Відкрити сайт ↗
