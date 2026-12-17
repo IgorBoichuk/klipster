@@ -5,6 +5,9 @@ export interface SiteSettings {
 	companyName: string;
 	siteUrl: string; // https://example.com — для canonical, sitemap і Open Graph; порожньо — з адреси запиту
 	logo: string | null; // /uploads/… або null — стандартний логотип
+	favicon: string | null; // /uploads/… або null — стандартна іконка вкладки
+	imageBaseUrl: string; // папка фото старого магазину OpenCart (https://old-shop.com/image/); порожньо — IMAGE_BASE_URL або /image/
+	oldShopDomains: string; // домени старого магазину: посилання на них в описах ведуть на сторінки цього сайту
 	aboutHtml: string; // блок «Про нас» на головній
 	homeTitle: string;
 	homeDescription: string;

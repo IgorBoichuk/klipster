@@ -3,7 +3,7 @@ import type { ProductSummary } from '@/types';
 // «Ви переглядали»: останні переглянуті товари зберігаються в браузері
 export const VIEWED_STORAGE_KEY = 'viewed-products';
 const MAX_ITEMS = 24;
-export const VIEWED_EVENT = 'klipster:viewed-products';
+export const VIEWED_EVENT = 'store:viewed-products';
 
 export const readViewedProducts = (): ProductSummary[] => {
 	try {

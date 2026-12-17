@@ -34,7 +34,6 @@ const NAV: NavItem[] = [
 		href: '/admin/settings',
 		label: 'Налаштування',
 		children: [
-			{ href: '/admin/settings', label: 'Загальні', exact: true },
 			{
 				href: '/admin/settings/shipping',
 				label: 'Поштові сервіси',
@@ -62,9 +61,14 @@ const NAV: NavItem[] = [
 			},
 			{ href: '/admin/pages', label: 'Сторінки' },
 			{ href: '/admin/users', label: 'Користувачі' },
+			{ href: '/admin/settings', label: 'Загальні', exact: true },
 		],
 	},
 ];
+
+// «Налаштування» — окремо, внизу бічної панелі
+const MAIN_NAV = NAV.filter(item => item.href !== '/admin/settings');
+const SETTINGS_NAV = NAV.filter(item => item.href === '/admin/settings');
 
 // Група активна, якщо активний будь-який її пункт (адреси пунктів можуть бути й поза /admin/settings)
 const isActive = (item: NavItem, pathname: string): boolean =>
@@ -204,10 +208,10 @@ const SignedInShell = ({ pathname, children }: { pathname: string; children: Rea
 
 	return (
 		<div className='flex-1 flex flex-col md:flex-row bg-slate-100 text-slate-900 font-[system-ui,sans-serif]'>
-			<aside className='md:w-56 3xl:w-72 shrink-0 bg-cblack text-white md:min-h-screen'>
+			<aside className='md:w-56 3xl:w-72 shrink-0 bg-cblack text-white flex flex-col md:sticky md:top-0 md:h-screen'>
 				<div className='flex items-center justify-between px-4 py-4'>
 					<Link href='/admin/products' className='text-lg 3xl:text-2xl font-semibold text-amber-400'>
-						Klipster · адмінка
+						{me?.companyName ?? 'Магазин'} · адмінка
 					</Link>
 					<button
 						type='button'
@@ -218,28 +222,38 @@ const SignedInShell = ({ pathname, children }: { pathname: string; children: Rea
 						Меню
 					</button>
 				</div>
-				<nav className={cn('grid gap-1 px-2 pb-4', !menuOpen && 'hidden md:grid')}>
-					{me && (
-						<Link
-							href='/admin/account'
-							onClick={() => setMenuOpen(false)}
-							className={cn('mb-2 rounded-lg px-3 py-2 text-sm hover:bg-white/10', pathname === '/admin/account' && 'bg-white/15')}
-						>
-							<span className='block text-white/50 text-xs'>Ви увійшли як</span>
-							{me.name} <span className='text-white/50'>({me.login})</span>
+				<nav className={cn('flex-1 min-h-0 flex flex-col px-2 pb-4', !menuOpen && 'hidden md:flex')}>
+					{/* Основні пункти: якщо не вміщаються — прокручуються всередині панелі */}
+					<div className='flex-1 min-h-0 overflow-y-auto flex flex-col gap-1'>
+						{me && (
+							<Link
+								href='/admin/account'
+								onClick={() => setMenuOpen(false)}
+								className={cn('mb-2 rounded-lg px-3 py-2 text-sm hover:bg-white/10', pathname === '/admin/account' && 'bg-white/15')}
+							>
+								<span className='block text-white/50 text-xs'>Ви увійшли як</span>
+								{me.name} <span className='text-white/50'>({me.login})</span>
+							</Link>
+						)}
+						{!mustChange &&
+							MAIN_NAV.map(item => (
+								<NavEntry key={item.href} item={item} pathname={pathname} depth={0} onNavigate={() => setMenuOpen(false)} newOrders={newOrders} />
+							))}
+						<hr className='my-3 border-white/10' />
+						<Link href='/' target='_blank' className='rounded-lg px-3 py-2 text-sm text-white/70 hover:bg-white/10'>
+							Відкрити сайт ↗
 						</Link>
+						<button type='button' onClick={logout} className='rounded-lg px-3 py-2 text-left text-sm text-white/70 hover:bg-white/10'>
+							Вийти
+						</button>
+					</div>
+					{!mustChange && (
+						<div className='shrink-0 grid gap-1 max-h-[60vh] overflow-y-auto border-t border-white/10 pt-3 mt-2'>
+							{SETTINGS_NAV.map(item => (
+								<NavEntry key={item.href} item={item} pathname={pathname} depth={0} onNavigate={() => setMenuOpen(false)} newOrders={newOrders} />
+							))}
+						</div>
 					)}
-					{!mustChange &&
-						NAV.map(item => (
-							<NavEntry key={item.href} item={item} pathname={pathname} depth={0} onNavigate={() => setMenuOpen(false)} newOrders={newOrders} />
-						))}
-					<hr className='my-3 border-white/10' />
-					<Link href='/' target='_blank' className='rounded-lg px-3 py-2 text-sm text-white/70 hover:bg-white/10'>
-						Відкрити сайт ↗
-					</Link>
-					<button type='button' onClick={logout} className='rounded-lg px-3 py-2 text-left text-sm text-white/70 hover:bg-white/10'>
-						Вийти
-					</button>
 				</nav>
 			</aside>
 			<main className='flex-1 min-w-0 p-4 md:p-6 3xl:p-10'>

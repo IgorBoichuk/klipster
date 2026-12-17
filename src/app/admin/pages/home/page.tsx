@@ -699,11 +699,11 @@ const AdminHome = () => {
 							className={`${inputClass} font-mono`}
 						/>
 					</Field>
-					<Field label='Фото біля опису' hint='Без фото — стандартне зображення. Горизонтальне, ширина від 1200 px' htmlFor='aboutImage'>
+					<Field label='Фото біля опису' hint='Горизонтальне, ширина від 1200 px' htmlFor='aboutImage'>
 						<div className='flex flex-wrap items-center gap-3'>
 							<div className='relative h-24 w-40 overflow-hidden rounded-lg bg-slate-100'>
 								{/* eslint-disable-next-line @next/next/no-img-element */}
-								<img src={form.aboutImage || '/images/car.jpg'} alt='' className='absolute inset-0 h-full w-full object-cover' />
+								<img src={form.aboutImage || '/images/about.jpg'} alt='' className='absolute inset-0 h-full w-full object-cover' />
 							</div>
 							<label className='inline-flex cursor-pointer items-center rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm 3xl:text-lg hover:bg-slate-50'>
 								{aboutUploading ? 'Завантаження…' : 'Завантажити фото'}
@@ -718,11 +718,6 @@ const AdminHome = () => {
 									}}
 								/>
 							</label>
-							{form.aboutImage && (
-								<Button variant='ghost' onClick={() => set('aboutImage', '')}>
-									Стандартне фото
-								</Button>
-							)}
 						</div>
 					</Field>
 				</div>

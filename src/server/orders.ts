@@ -36,7 +36,7 @@ export class OrderError extends Error {
 
 const text = (value: unknown, max: number) => (typeof value === 'string' ? value.trim().replace(/\s+/g, ' ').slice(0, max) : '');
 
-// "+38 (093) 039-26-56", "0930392656", "380930392656" → "+380930392656"
+// "+38 (067) 123-45-67", "0671234567", "380671234567" → "+380671234567"
 export const normalizePhone = (value: unknown): string | null => {
 	const digits = typeof value === 'string' ? value.replace(/\D/g, '') : '';
 	if (/^380\d{9}$/.test(digits)) return `+${digits}`;

@@ -23,7 +23,7 @@ const AdminSettings = () => {
 	const [saved, setSaved] = useState('');
 	const [message, setMessage] = useState<{ kind: 'error' | 'success'; text: string } | null>(null);
 	const [isSaving, setIsSaving] = useState(false);
-	const [isUploading, setIsUploading] = useState(false);
+	const [uploading, setUploading] = useState<'logo' | 'favicon' | null>(null);
 
 	useEffect(() => {
 		if (data) {
@@ -52,7 +52,7 @@ const AdminSettings = () => {
 		</Field>
 	);
 
-	const uploadLogo = async (event: ChangeEvent<HTMLInputElement>) => {
+	const upload = (key: 'logo' | 'favicon') => async (event: ChangeEvent<HTMLInputElement>) => {
 		const file = event.target.files?.[0];
 		event.target.value = '';
 		if (!file) return;
@@ -60,15 +60,17 @@ const AdminSettings = () => {
 			setMessage({ kind: 'error', text: 'Файл завеликий (максимум 2 МБ)' });
 			return;
 		}
-		setIsUploading(true);
+		setUploading(key);
 		setMessage(null);
 		try {
-			const result = await adminFetch<{ url: string }>('POST', '/uploads', { name: file.name, type: file.type, data: await readAsBase64(file) });
-			set('logo', result.url);
+			// .ico браузери інколи віддають без типу
+			const type = file.type || (/\.ico$/i.test(file.name) ? 'image/x-icon' : '');
+			const result = await adminFetch<{ url: string }>('POST', '/uploads', { name: file.name, type, data: await readAsBase64(file) });
+			set(key, result.url);
 		} catch (error) {
 			setMessage({ kind: 'error', text: (error as Error).message });
 		} finally {
-			setIsUploading(false);
+			setUploading(null);
 		}
 	};
 
@@ -118,18 +120,50 @@ const AdminSettings = () => {
 								<img src={form.logo ?? '/logo/logo.svg'} alt='Логотип' className='max-h-full max-w-full object-contain' />
 							</div>
 							<label className='inline-flex cursor-pointer items-center rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm 3xl:text-lg hover:bg-slate-50'>
-								{isUploading ? 'Завантаження…' : 'Завантажити файл'}
+								{uploading === 'logo' ? 'Завантаження…' : 'Завантажити файл'}
 								<input
 									type='file'
 									accept='image/png,image/jpeg,image/webp,image/avif,image/svg+xml,image/gif'
 									className='sr-only'
-									onChange={uploadLogo}
-									disabled={isUploading}
+									onChange={upload('logo')}
+									disabled={uploading !== null}
 								/>
 							</label>
 							{form.logo && (
 								<Button variant='ghost' onClick={() => set('logo', null)}>
 									Стандартний логотип
+								</Button>
+							)}
+						</div>
+					</Field>
+					<Field
+						label='Фавікон (іконка вкладки браузера)'
+						hint='Квадратне зображення: SVG, PNG 512×512 або ICO, до 2 МБ. Без фавікона — стандартний'
+						className='md:col-span-2'
+					>
+						<div className='flex flex-wrap items-center gap-3'>
+							<div className='flex h-16 w-16 items-center justify-center rounded-lg border border-slate-200 bg-white p-2'>
+								{/* eslint-disable-next-line @next/next/no-img-element */}
+								<img src={form.favicon ?? '/favicon.svg'} alt='Фавікон' className='max-h-full max-w-full object-contain' />
+							</div>
+							<div className='flex h-8 items-center gap-2 rounded-t-lg border border-b-0 border-slate-200 bg-slate-100 px-3 text-xs 3xl:text-base text-slate-600'>
+								{/* eslint-disable-next-line @next/next/no-img-element */}
+								<img src={form.favicon ?? '/favicon.svg'} alt='' className='h-4 w-4 object-contain' />
+								<span className='max-w-40 truncate'>{form.homeTitle || form.companyName}</span>
+							</div>
+							<label className='inline-flex cursor-pointer items-center rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm 3xl:text-lg hover:bg-slate-50'>
+								{uploading === 'favicon' ? 'Завантаження…' : 'Завантажити файл'}
+								<input
+									type='file'
+									accept='image/svg+xml,image/png,image/x-icon,image/vnd.microsoft.icon,.ico,image/webp,image/gif'
+									className='sr-only'
+									onChange={upload('favicon')}
+									disabled={uploading !== null}
+								/>
+							</label>
+							{form.favicon && (
+								<Button variant='ghost' onClick={() => set('favicon', null)}>
+									Стандартний фавікон
 								</Button>
 							)}
 						</div>
@@ -197,6 +231,21 @@ const AdminSettings = () => {
 							className={inputClass}
 						/>
 					</Field>
+				</div>
+			</Card>
+
+			<Card title='Перенесення зі старого магазину'>
+				<div className='grid gap-3 md:grid-cols-2'>
+					{text('imageBaseUrl', 'Папка фото старого магазину', {
+						placeholder: 'https://old-shop.com/image/',
+						hint: 'Звідки брати фото товарів, імпортованих зі старого OpenCart (шляхи на кшталт catalog/…). Порожньо — папка /image/ цього сайту',
+						maxLength: 300,
+					})}
+					{text('oldShopDomains', 'Домени старого магазину', {
+						placeholder: 'old-shop.com, www.old-shop.com',
+						hint: 'Посилання на ці домени в описах товарів ведуть на відповідні сторінки цього сайту. Кілька — через кому',
+						maxLength: 500,
+					})}
 				</div>
 			</Card>
 		</form>

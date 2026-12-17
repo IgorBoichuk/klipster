@@ -15,6 +15,7 @@ import { decodeText, descriptionToHtml } from './html';
 import { getShopSettings, isOrderable, type ShopSettings } from './settings';
 import { ensureSiteTables } from './schema';
 import { cached as cachedIn, invalidateCache } from './cache';
+import { imageBase, oldShopLink } from './siteRuntime';
 import { FILTER_ALIASES, filterKeyOf, safeDecode } from '@/config';
 import type {
 	ActiveFilters,
@@ -33,8 +34,6 @@ const LANGUAGE_ID = 1; // Українська — єдина мова в маг
 const STORE_ID = 0;
 export const MAX_PAGE_SIZE = 100;
 
-const IMAGE_BASE_URL = (process.env.IMAGE_BASE_URL || 'https://genox.com.ua/image/').replace(/\/?$/, '/');
-
 // Фільтри категорій, для яких в адмінці ще нічого не налаштовано
 const DEFAULT_FILTER_IDS = Object.values(FILTER_ALIASES);
 
@@ -45,7 +44,13 @@ const toNumber = (value: unknown): number => Number(value ?? 0);
 // Шлях від папки image/ OpenCart або повне посилання (фото з прайсу постачальника)
 // «/images/…» — фото, збережені самим сайтом (імпорт, адмінка); решта — з папки image/ OpenCart
 export const imageUrl = (path: string | null | undefined): string | null =>
-	!path || path === 'no_image.png' ? null : /^https?:\/\//i.test(path) ? path : path.startsWith('/') ? encodeURI(path) : IMAGE_BASE_URL + encodeURI(path);
+	!path || path === 'no_image.png'
+		? null
+		: /^https?:\/\//i.test(path)
+			? path
+			: path.startsWith('/')
+				? encodeURI(path)
+				: imageBase() + encodeURI(path);
 
 const productSlug = (keyword: string | null, id: number) => {
 	if (keyword?.endsWith(`-${id}`)) return keyword;
@@ -99,8 +104,17 @@ const getCategoryTree = cachedIn('catalog', async (): Promise<CategoryTree> => {
 	const [rows, counts] = await Promise.all([
 		prisma.$queryRaw<
 			Array<{
-				id: number; parentId: number; sortOrder: number; image: string | null; name: string; slug: string | null;
-				description: string | null; metaTitle: string | null; metaDescription: string | null; metaH1: string | null; noindex: number;
+				id: number;
+				parentId: number;
+				sortOrder: number;
+				image: string | null;
+				name: string;
+				slug: string | null;
+				description: string | null;
+				metaTitle: string | null;
+				metaDescription: string | null;
+				metaH1: string | null;
+				noindex: number;
 			}>
 		>`
 			SELECT c.category_id AS id, c.parent_id AS parentId, c.sort_order AS sortOrder, c.image, cd.name, su.keyword AS slug,
@@ -264,11 +278,7 @@ const filterIdsOf = (node: CategoryNode | null | undefined, meta: AttributeMeta)
 	if (!settings) return DEFAULT_FILTER_IDS;
 	return [...settings.values()]
 		.filter(setting => setting.isFilter)
-		.sort(
-			(a, b) =>
-				a.sortOrder - b.sortOrder ||
-				(meta.names.get(a.attributeId) ?? '').localeCompare(meta.names.get(b.attributeId) ?? '', 'uk')
-		)
+		.sort((a, b) => a.sortOrder - b.sortOrder || (meta.names.get(a.attributeId) ?? '').localeCompare(meta.names.get(b.attributeId) ?? '', 'uk'))
 		.map(setting => setting.attributeId);
 };
 
@@ -296,9 +306,7 @@ const getProductIndex = cachedIn('catalog', async (): Promise<ProductIndex> => {
 
 	const [settings, products, links, attributes] = await Promise.all([
 		getShopSettings(),
-		prisma.$queryRaw<
-			Array<{ id: number; sku: string; model: string; quantity: number; stockStatusId: number; sortOrder: number; name: string }>
-		>`
+		prisma.$queryRaw<Array<{ id: number; sku: string; model: string; quantity: number; stockStatusId: number; sortOrder: number; name: string }>>`
 			SELECT p.product_id AS id, p.sku, p.model, p.quantity, p.stock_status_id AS stockStatusId,
 				p.sort_order AS sortOrder, pd.name
 			FROM oc_product p
@@ -370,12 +378,7 @@ const getProductIndex = cachedIn('catalog', async (): Promise<ProductIndex> => {
 				} satisfies IndexedProduct,
 			};
 		})
-		.sort(
-			(a, b) =>
-				Number(b.product.orderable) - Number(a.product.orderable) ||
-				a.sortOrder - b.sortOrder ||
-				a.name.localeCompare(b.name, 'uk')
-		)
+		.sort((a, b) => Number(b.product.orderable) - Number(a.product.orderable) || a.sortOrder - b.sortOrder || a.name.localeCompare(b.name, 'uk'))
 		.map(item => item.product);
 
 	return { list: sorted, byId: new Map(sorted.map(product => [product.id, product])), meta };
@@ -462,13 +465,13 @@ const paginate = async (ids: number[], page: number, pageSize: number): Promise<
 };
 
 /**
- * В описах товарів є посилання на інші товари й категорії старого магазину
- * (https://genox.com.ua/.../<seo-адреса>). Перенаправляємо їх на сторінки цього сайту.
+ * В описах товарів бувають посилання на інші товари й категорії старого магазину
+ * (https://old-shop.com/.../<seo-адреса>; домени — в налаштуваннях сайту). Перенаправляємо їх на сторінки цього сайту.
  */
-const OLD_SHOP_LINK = /href="https?:\/\/(?:www\.)?genox\.com\.ua\/([^"?#]*)[^"]*"/gi;
-
-const rewriteShopLinks = (html: string, tree: CategoryTree, index: ProductIndex) =>
-	html.replace(OLD_SHOP_LINK, (match, path: string) => {
+const rewriteShopLinks = (html: string, tree: CategoryTree, index: ProductIndex) => {
+	const pattern = oldShopLink();
+	if (!pattern) return html;
+	return html.replace(pattern, (match, path: string) => {
 		const keyword = safeDecode(path.replace(/\/+$/, '').split('/').pop() ?? '');
 		if (!keyword) return 'href="/"';
 
@@ -481,6 +484,7 @@ const rewriteShopLinks = (html: string, tree: CategoryTree, index: ProductIndex)
 		const category = tree.bySlug.get(keyword);
 		return category ? `href="/categories/${encodeURIComponent(category.slug)}"` : match;
 	});
+};
 
 // ---------- публічні функції для API ----------
 
@@ -498,12 +502,7 @@ const matchesFilters = (product: IndexedProduct, filters: ActiveFilter[], skipAt
 		return product.attrs.get(attributeId)?.some(value => selected.includes(value)) ?? false;
 	});
 
-export const getCategoryPage = async (
-	slug: string,
-	page: number,
-	pageSize: number,
-	filters: ActiveFilters
-): Promise<CategoryPage | null> => {
+export const getCategoryPage = async (slug: string, page: number, pageSize: number, filters: ActiveFilters): Promise<CategoryPage | null> => {
 	const [tree, index] = await Promise.all([getCategoryTree(), getProductIndex()]);
 	const node = tree.bySlug.get(slug);
 	if (!node) return null;
@@ -532,9 +531,7 @@ export const getCategoryPage = async (
 		}
 		// Вибрані значення лишаються в списку, навіть якщо інші фільтри дають 0
 		for (const value of selected) if (!counts.has(value)) counts.set(value, 0);
-		const values = [...counts.entries()]
-			.map(([value, count]) => ({ value, count }))
-			.sort((a, b) => a.value.localeCompare(b.value, 'uk'));
+		const values = [...counts.entries()].map(([value, count]) => ({ value, count })).sort((a, b) => a.value.localeCompare(b.value, 'uk'));
 		return { key, name: index.meta.names.get(attributeId) ?? key, values };
 	});
 
@@ -567,7 +564,10 @@ export const searchProducts = async (query: string, page: number, pageSize: numb
 	const textOfCategory = (id: number) => {
 		let text = categoryText.get(id);
 		if (text === undefined) {
-			text = breadcrumbsOf(tree.byId.get(id)).map(item => item.name).join(' ').toLowerCase();
+			text = breadcrumbsOf(tree.byId.get(id))
+				.map(item => item.name)
+				.join(' ')
+				.toLowerCase();
 			categoryText.set(id, text);
 		}
 		return text;
@@ -592,7 +592,14 @@ export const searchProducts = async (query: string, page: number, pageSize: numb
 		.slice(0, 12)
 		.map(({ id, name, slug }) => ({ id, name, slug }));
 
-	return { ...(await paginate(scored.map(item => item.id), page, pageSize)), categories };
+	return {
+		...(await paginate(
+			scored.map(item => item.id),
+			page,
+			pageSize
+		)),
+		categories,
+	};
 };
 
 export const getRecommendedProducts = async (limit: number): Promise<ProductSummary[]> => {
@@ -646,9 +653,7 @@ export const getProduct = async (id: number): Promise<ProductDetails | null> => 
 	const summary = toSummary(row, category?.slug ?? 'tovary', settings);
 	const filterIds = new Set(filterIdsOf(category, index.meta));
 
-	const allImages = [summary.image, ...images.map(item => imageUrl(item.image))].filter(
-		(url): url is string => Boolean(url)
-	);
+	const allImages = [summary.image, ...images.map(item => imageUrl(item.image))].filter((url): url is string => Boolean(url));
 
 	return {
 		...summary,

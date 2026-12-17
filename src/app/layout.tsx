@@ -29,7 +29,16 @@ export async function generateMetadata(): Promise<Metadata> {
 		title: { default: settings.homeTitle || settings.companyName, template: `%s | ${settings.companyName}` },
 		description: settings.homeDescription,
 		applicationName: settings.companyName,
-		icons: { icon: '/favicon.svg' },
+		// Власний фавікон з адмінки; інакше — стандартні іконки (SVG, ICO для старих браузерів, PNG для iPhone)
+		icons: settings.favicon
+			? { icon: settings.favicon, apple: settings.favicon }
+			: {
+					icon: [
+						{ url: '/favicon.svg', type: 'image/svg+xml' },
+						{ url: '/favicon.ico', sizes: '48x48' },
+					],
+					apple: '/apple-touch-icon.png',
+				},
 		openGraph: { siteName: settings.companyName, locale: 'uk_UA', type: 'website' },
 	};
 }
