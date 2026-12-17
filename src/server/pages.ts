@@ -13,7 +13,19 @@ import type { MenuItem, SitePage } from '@/types/site';
 
 // Адреси, які вже зайняті розділами сайту
 const RESERVED_SLUGS = new Set([
-	'admin', 'api', 'categories', 'checkout', 'search', 'uploads', 'sitemap.xml', 'robots.txt', 'favicon.ico', '_next', 'index.php',
+	'admin',
+	'api',
+	'categories',
+	'checkout',
+	'search',
+	'uploads',
+	'sitemap.xml',
+	'robots.txt',
+	'favicon.ico',
+	'favicon.svg',
+	'apple-touch-icon.png',
+	'_next',
+	'index.php',
 ]);
 
 // Початкові сторінки — колишні «Оплата і доставка» та «Контакти»

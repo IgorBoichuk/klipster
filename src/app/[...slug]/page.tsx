@@ -41,7 +41,7 @@ export default async function SitePageRoute({ params, searchParams }: PageProps)
 	const page = await loadPage(segments);
 
 	if (!page) {
-		// Старі адреси OpenCart (genox.com.ua) — постійний редирект 301/308 на нові
+		// Старі адреси OpenCart — постійний редирект 301/308 на нові
 		const query = Object.fromEntries(
 			Object.entries(await searchParams).map(([key, value]) => [key, Array.isArray(value) ? value[0] : value])
 		);

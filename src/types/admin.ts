@@ -138,6 +138,7 @@ export interface AdminMe {
 	name: string;
 	login: string;
 	mustChangePassword: boolean;
+	companyName: string; // назва магазину для шапки адмінки
 }
 
 // ---------- характеристики (як у OpenCart: Каталог → Атрибути / Групи атрибутів) ----------

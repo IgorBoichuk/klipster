@@ -51,7 +51,7 @@ export interface HomeSettings {
 
 	aboutTitle: string;
 	aboutHtml: string;
-	aboutImage: string; // фото поруч з описом; порожньо — стандартне
+	aboutImage: string; // фото поруч з описом; порожньо — стандартне (public/images/about.jpg)
 }
 
 /** Те, що потрібно сторінці: лише активні зараз банери */

@@ -13,6 +13,7 @@ const ALLOWED_TYPES: Record<string, string> = {
 	'image/svg+xml': 'svg',
 	'image/gif': 'gif',
 	'image/x-icon': 'ico',
+	'image/vnd.microsoft.icon': 'ico',
 };
 
 export const saveUpload = async (body: Record<string, unknown>): Promise<{ id: number; url: string }> => {
