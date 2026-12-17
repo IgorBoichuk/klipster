@@ -27,6 +27,7 @@ const NAV: NavItem[] = [
 			{ href: '/admin/attributes', label: 'Характеристики' },
 			{ href: '/admin/import', label: 'Імпорт' },
 			{ href: '/admin/export', label: 'Експорт' },
+			{ href: '/admin/ie-tasks', label: 'Автозавдання' },
 		],
 	},
 	{

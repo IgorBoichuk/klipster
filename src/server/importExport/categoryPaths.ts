@@ -15,6 +15,8 @@ const keyOf = (path: string) => normalizePath(path).toLowerCase();
 
 export interface CategoryPaths {
 	pathOf: Map<number, string>;
+	parentOf: Map<number, number>; // лише категорії з батьком
+	nameOf: (id: number) => string;
 	/** Частина адреси категорії на сайті */
 	slugOf: (id: number) => string;
 	/** id за шляхом; кілька id — у базі однакові шляхи, такий шлях неоднозначний */
@@ -71,5 +73,10 @@ export const loadCategoryPaths = async (): Promise<CategoryPaths> => {
 
 	const slugOf = (id: number) => byId.get(id)?.keyword || `c${id}`;
 
-	return { pathOf, slugOf, resolve, ensure, register: add };
+	const parentOf = new Map(
+		list.filter(category => category.parentId && byId.has(category.parentId)).map(category => [category.id, category.parentId])
+	);
+	const nameOf = (id: number) => byId.get(id)?.name ?? (pathOf.get(id) ?? '').split(PATH_SEPARATOR).pop() ?? '';
+
+	return { pathOf, parentOf, nameOf, slugOf, resolve, ensure, register: add };
 };

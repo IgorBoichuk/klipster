@@ -1,62 +1,35 @@
+import type { NextApiRequest, NextApiResponse } from 'next';
 import { adminApi, AdminError } from '@/server/adminAuth';
-import { CONTENT_TYPES, writeTable } from '@/server/importExport/format';
-import { exportProducts, PRODUCT_COLUMNS, PRODUCT_NUMERIC_HEADERS, PRODUCT_XML } from '@/server/importExport/products';
-import { CATEGORY_COLUMNS, CATEGORY_NUMERIC_HEADERS, CATEGORY_XML, exportCategories } from '@/server/importExport/categories';
+import { buildExport, EXPORT_TITLES, exportFields, siteOrigin } from '@/server/importExport/exporter';
 import { getProfile, parseExportSettings } from '@/server/importExport/profiles';
+import { requestOrigin } from '@/server/importExport/request';
 import { firstParam } from '@/server/http';
+import type { ExportProfileSettings } from '@/types/importExport';
 
 export const config = { api: { responseLimit: false } };
 
+const send = async (req: NextApiRequest, res: NextApiResponse, settings: ExportProfileSettings) => {
+	const file = await buildExport(settings, await siteOrigin(requestOrigin(req)));
+	const date = new Date().toISOString().slice(0, 10);
+	res.setHeader('Content-Type', file.contentType);
+	res.setHeader('Content-Disposition', `attachment; filename="${settings.entity}-${date}.${file.extension}"`);
+	res.setHeader('Content-Length', file.data.length);
+	res.status(200).send(file.data);
+};
+
 /**
- * GET /api/admin/export?profile=3 — за збереженим профілем
- * GET /api/admin/export?entity=products&format=xlsx&category=12&status=on&fields=sku,price&attributes=none
- * GET /api/admin/export?meta=1 — список полів для вибору в адмінці
+ * GET /api/admin/export?profile=3 — файл за збереженим профілем
+ * POST /api/admin/export { settings } — файл за поточними налаштуваннями сторінки
+ * GET /api/admin/export?meta=1 — поля для вибору в адмінці
  */
 export default adminApi({
 	GET: async (req, res) => {
-		if (firstParam(req.query.meta)) {
-			const fields = (list: Array<{ key: string; label: string }>) => list.map(({ key, label }) => ({ key, label }));
-			return { products: fields(PRODUCT_COLUMNS), categories: fields(CATEGORY_COLUMNS) };
-		}
-
-		const profileId = Number(firstParam(req.query.profile));
-		let settings;
-		if (profileId) {
-			const profile = await getProfile(profileId);
-			if (profile.kind !== 'export') throw new AdminError('Це профіль імпорту');
-			settings = profile.settings;
-		} else {
-			settings = parseExportSettings({
-				entity: firstParam(req.query.entity),
-				format: firstParam(req.query.format),
-				categoryId: firstParam(req.query.category),
-				status: firstParam(req.query.status),
-				fields: (firstParam(req.query.fields) ?? '').split(',').filter(Boolean),
-				attributes: firstParam(req.query.attributes),
-			});
-		}
-
-		const table =
-			settings.entity === 'products'
-				? await exportProducts({
-						categoryId: settings.categoryId || undefined,
-						status: settings.status || undefined,
-						fields: settings.fields,
-						attributes: settings.attributes,
-					})
-				: await exportCategories(settings.fields);
-		const file = await writeTable(
-			settings.format,
-			settings.entity === 'products'
-				? { sheetName: 'Товари', layout: PRODUCT_XML, numeric: PRODUCT_NUMERIC_HEADERS }
-				: { sheetName: 'Категорії', layout: CATEGORY_XML, numeric: CATEGORY_NUMERIC_HEADERS },
-			table.headers,
-			table.rows
-		);
-		const date = new Date().toISOString().slice(0, 10);
-		res.setHeader('Content-Type', CONTENT_TYPES[settings.format]);
-		res.setHeader('Content-Disposition', `attachment; filename="${settings.entity}-${date}.${settings.format}"`);
-		res.setHeader('Content-Length', file.length);
-		res.status(200).send(file);
+		if (firstParam(req.query.meta)) return { fields: exportFields(), titles: EXPORT_TITLES };
+		const profile = await getProfile(Number(firstParam(req.query.profile)) || 0);
+		if (profile.kind !== 'export') throw new AdminError('Це профіль імпорту');
+		await send(req, res, profile.settings);
+	},
+	POST: async (req, res) => {
+		await send(req, res, parseExportSettings(((req.body ?? {}) as Record<string, unknown>).settings));
 	},
 });

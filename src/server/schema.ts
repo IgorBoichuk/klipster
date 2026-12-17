@@ -72,6 +72,36 @@ const TABLES = [
 		PRIMARY KEY (profile_id)
 	) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`,
 
+	// Автозавдання імпорту / експорту (як CRON): профіль, розклад, останній запуск
+	`CREATE TABLE IF NOT EXISTS klip_ie_task (
+		task_id INT NOT NULL AUTO_INCREMENT,
+		name VARCHAR(100) NOT NULL,
+		profile_id INT NOT NULL,
+		enabled TINYINT(1) NOT NULL DEFAULT 1,
+		schedule VARCHAR(500) NOT NULL,
+		last_run_at DATETIME NULL,
+		next_run_at DATETIME NULL,
+		last_status VARCHAR(10) NULL,
+		last_message VARCHAR(1000) NOT NULL DEFAULT '',
+		created_at DATETIME NOT NULL,
+		PRIMARY KEY (task_id),
+		KEY next_run (enabled, next_run_at)
+	) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`,
+
+	// Журнал запусків імпорту / експорту (вручну й за розкладом)
+	`CREATE TABLE IF NOT EXISTS klip_ie_log (
+		log_id INT NOT NULL AUTO_INCREMENT,
+		task_id INT NULL,
+		task_name VARCHAR(100) NOT NULL DEFAULT '',
+		kind VARCHAR(10) NOT NULL,
+		status VARCHAR(10) NOT NULL,
+		message VARCHAR(2000) NOT NULL DEFAULT '',
+		started_at DATETIME NOT NULL,
+		finished_at DATETIME NOT NULL,
+		PRIMARY KEY (log_id),
+		KEY started (started_at)
+	) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`,
+
 	// Міста й відділення Нової Пошти — власна синхронізація з API (таблиці модуля OpenCart не чіпаємо)
 	`CREATE TABLE IF NOT EXISTS klip_np_city (
 		ref CHAR(36) NOT NULL,
