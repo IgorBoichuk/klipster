@@ -1,5 +1,5 @@
 /**
- * Оплата замовлень: запис klip_order_payment, перехід на сторінку оплати сервісу, обробка callback і перевірка статусу,
+ * Оплата замовлень: запис app_order_payment, перехід на сторінку оплати сервісу, обробка callback і перевірка статусу,
  * ручна зміна способу й статусу оплати в адмінці. Статус самого замовлення тут не змінюється.
  */
 import { randomBytes, timingSafeEqual } from 'crypto';
@@ -28,6 +28,7 @@ import {
 	PAYMENT_STATUSES,
 } from '@/shared/paymentLabels';
 import type { OnlineProvider, OrderPayment, PaymentDetails, PaymentMethod, PaymentStatus, PublicPaymentState } from '@/types/payments';
+import { T, A } from '@/server/tables';
 
 const PROVIDERS: Record<OnlineProvider, Provider> = { liqpay, wayforpay, monobank, rozetkapay };
 
@@ -53,7 +54,7 @@ const loadRow = async (orderId: number, db: Db = prisma): Promise<PaymentRow | n
 	const rows = await db.$queryRaw<PaymentRow[]>`
 		SELECT order_id AS orderId, method, status, reference, invoice_id AS invoiceId, token, amount, provider_status AS providerStatus,
 			details, auto_receipt AS autoReceipt, attempts, paid_at AS paidAt, checked_at AS checkedAt
-		FROM klip_order_payment WHERE order_id = ${orderId}`;
+		FROM ${A.order_payment} WHERE order_id = ${orderId}`;
 	return rows[0] ?? null;
 };
 
@@ -70,8 +71,8 @@ const asStatus = (value: string): PaymentStatus => ((PAYMENT_STATUSES as string[
 /** Запис в історії замовлення з поточним статусом замовлення (статус не змінюється) */
 export const addOrderHistory = async (orderId: number, comment: string, db: Db = prisma) => {
 	await db.$executeRaw`
-		INSERT INTO oc_order_history (order_id, order_status_id, notify, comment, date_added)
-		SELECT order_id, order_status_id, 0, ${comment.slice(0, 2000)}, NOW() FROM oc_order WHERE order_id = ${orderId}`;
+		INSERT INTO ${T.order_history} (order_id, order_status_id, notify, comment, date_added)
+		SELECT order_id, order_status_id, 0, ${comment.slice(0, 2000)}, NOW() FROM ${T.order} WHERE order_id = ${orderId}`;
 };
 
 const initialStatus = (method: PaymentMethod): PaymentStatus => (method === 'cod' ? 'unpaid' : 'pending');
@@ -80,7 +81,7 @@ const initialStatus = (method: PaymentMethod): PaymentStatus => (method === 'cod
 export const createPaymentRecord = async (db: Db, orderId: number, method: PaymentMethod, amount: number, autoReceipt: boolean) => {
 	const token = randomBytes(16).toString('hex');
 	await db.$executeRaw`
-		INSERT INTO klip_order_payment (order_id, method, status, token, amount, auto_receipt, created_at, updated_at)
+		INSERT INTO ${A.order_payment} (order_id, method, status, token, amount, auto_receipt, created_at, updated_at)
 		VALUES (${orderId}, ${method}, ${initialStatus(method)}, ${token}, ${amount}, ${autoReceipt ? 1 : 0}, NOW(), NOW())`;
 	return token;
 };
@@ -96,9 +97,9 @@ const orderIdOf = (reference: string) => {
 const loadOrderForPayment = async (orderId: number) => {
 	const [orders, items] = await Promise.all([
 		prisma.$queryRaw<Array<{ total: Prisma.Decimal; email: string; telephone: string }>>`
-			SELECT total, email, telephone FROM oc_order WHERE order_id = ${orderId}`,
+			SELECT total, email, telephone FROM ${T.order} WHERE order_id = ${orderId}`,
 		prisma.$queryRaw<Array<{ name: string; quantity: number; price: Prisma.Decimal }>>`
-			SELECT name, quantity, price FROM oc_order_product WHERE order_id = ${orderId} ORDER BY order_product_id`,
+			SELECT name, quantity, price FROM ${T.order_product} WHERE order_id = ${orderId} ORDER BY order_product_id`,
 	]);
 	if (!orders[0]) throw new PaymentError('Замовлення не знайдено', 404);
 	return {
@@ -143,7 +144,7 @@ export const startPayment = async (orderId: number, token: string, requestBase: 
 		phone: order.phone,
 	});
 	await prisma.$executeRaw`
-		UPDATE klip_order_payment SET reference = ${reference}, invoice_id = ${result.invoiceId}, attempts = ${attempt},
+		UPDATE ${A.order_payment} SET reference = ${reference}, invoice_id = ${result.invoiceId}, attempts = ${attempt},
 			status = 'pending', amount = ${order.total}, updated_at = NOW()
 		WHERE order_id = ${orderId}`;
 	return { url: result.url };
@@ -170,14 +171,14 @@ const applyUpdate = async (provider: OnlineProvider, update: ProviderUpdate): Pr
 	const becamePaid = update.status === 'paid' && row.status !== 'paid';
 	const details = { ...parseDetails(row.details), ...Object.fromEntries(Object.entries(update.details).filter(([, value]) => value)) };
 	await prisma.$executeRaw`
-		UPDATE klip_order_payment SET method = ${provider}, status = ${update.status}, provider_status = ${update.providerStatus.slice(0, 40)},
+		UPDATE ${A.order_payment} SET method = ${provider}, status = ${update.status}, provider_status = ${update.providerStatus.slice(0, 40)},
 			details = ${JSON.stringify(details)}, invoice_id = ${update.invoiceId || row.invoiceId},
 			paid_at = ${becamePaid ? Prisma.sql`NOW()` : Prisma.sql`paid_at`}, checked_at = NOW(), updated_at = NOW()
 		WHERE order_id = ${orderId}`;
 
 	if (row.method !== provider) {
 		await prisma.$executeRaw`
-			UPDATE oc_order SET payment_method = ${PAYMENT_METHOD_NAMES[provider]}, payment_code = ${PAYMENT_CODES[provider]} WHERE order_id = ${orderId}`;
+			UPDATE ${T.order} SET payment_method = ${PAYMENT_METHOD_NAMES[provider]}, payment_code = ${PAYMENT_CODES[provider]} WHERE order_id = ${orderId}`;
 	}
 	if (becamePaid) {
 		const paidAmount = update.amount ?? toNumber(row.amount);
@@ -223,7 +224,7 @@ export const checkPayment = async (orderId: number): Promise<string> => {
 	const settings = await getPaymentSettings();
 	if (!isConfigured(settings, row.method)) throw new PaymentError(`${PAYMENT_METHOD_NAMES[row.method]} не налаштовано`, 409);
 	const update = await PROVIDERS[row.method].status(settings, { reference: row.reference, invoiceId: row.invoiceId });
-	await prisma.$executeRaw`UPDATE klip_order_payment SET checked_at = NOW() WHERE order_id = ${orderId}`;
+	await prisma.$executeRaw`UPDATE ${A.order_payment} SET checked_at = NOW() WHERE order_id = ${orderId}`;
 	if (!update) return 'Платіж у сервісі ще не створено: покупець не відкривав сторінку оплати';
 	await applyUpdate(row.method, { ...update, reference: update.reference || row.reference });
 	return `Стан у ${PAYMENT_METHOD_NAMES[row.method]}: ${update.providerStatus || PAYMENT_STATUS_NAMES[update.status]}`;
@@ -285,7 +286,7 @@ export const listPaymentSummaries = async (orders: Array<{ id: number; paymentCo
 	const result = new Map<number, { method: PaymentMethod | 'other'; methodName: string; status: PaymentStatus }>();
 	if (!orders.length) return result;
 	const rows = await prisma.$queryRaw<Array<{ orderId: number; method: string; status: string }>>`
-		SELECT order_id AS orderId, method, status FROM klip_order_payment WHERE order_id IN (${Prisma.join(orders.map(order => order.id))})`;
+		SELECT order_id AS orderId, method, status FROM ${A.order_payment} WHERE order_id IN (${Prisma.join(orders.map(order => order.id))})`;
 	const byId = new Map(rows.map(row => [toNumber(row.orderId), row]));
 	for (const order of orders) {
 		const row = byId.get(order.id);
@@ -307,7 +308,7 @@ export const listPaymentSummaries = async (orders: Array<{ id: number; paymentCo
 export const setOrderPayment = async (orderId: number, body: { method?: unknown; status?: unknown }, user: string) => {
 	await ensureSiteTables();
 	const orders = await prisma.$queryRaw<Array<{ total: Prisma.Decimal; paymentCode: string }>>`
-		SELECT total, payment_code AS paymentCode FROM oc_order WHERE order_id = ${orderId}`;
+		SELECT total, payment_code AS paymentCode FROM ${T.order} WHERE order_id = ${orderId}`;
 	if (!orders[0]) throw new AdminError('Замовлення не знайдено', 404);
 	const method = body.method === undefined ? undefined : String(body.method);
 	const status = body.status === undefined ? undefined : String(body.status);
@@ -318,7 +319,7 @@ export const setOrderPayment = async (orderId: number, body: { method?: unknown;
 	if (!row) {
 		const current = methodFromCode(orders[0].paymentCode) ?? 'transfer';
 		await prisma.$executeRaw`
-			INSERT INTO klip_order_payment (order_id, method, status, token, amount, created_at, updated_at)
+			INSERT INTO ${A.order_payment} (order_id, method, status, token, amount, created_at, updated_at)
 			VALUES (${orderId}, ${current}, 'unpaid', ${randomBytes(16).toString('hex')}, ${toNumber(orders[0].total)}, NOW(), NOW())`;
 		row = (await loadRow(orderId))!;
 	}
@@ -326,15 +327,15 @@ export const setOrderPayment = async (orderId: number, body: { method?: unknown;
 	const changes: string[] = [];
 	if (method && method !== row.method) {
 		const next = method as PaymentMethod;
-		await prisma.$executeRaw`UPDATE klip_order_payment SET method = ${next}, updated_at = NOW() WHERE order_id = ${orderId}`;
-		await prisma.$executeRaw`UPDATE oc_order SET payment_method = ${PAYMENT_METHOD_NAMES[next]}, payment_code = ${PAYMENT_CODES[next]} WHERE order_id = ${orderId}`;
+		await prisma.$executeRaw`UPDATE ${A.order_payment} SET method = ${next}, updated_at = NOW() WHERE order_id = ${orderId}`;
+		await prisma.$executeRaw`UPDATE ${T.order} SET payment_method = ${PAYMENT_METHOD_NAMES[next]}, payment_code = ${PAYMENT_CODES[next]} WHERE order_id = ${orderId}`;
 		const previous = (PAYMENT_METHODS as string[]).includes(row.method) ? PAYMENT_METHOD_NAMES[row.method as PaymentMethod] : row.method;
 		changes.push(`спосіб: ${previous} → ${PAYMENT_METHOD_NAMES[next]}`);
 	}
 	if (status && status !== row.status) {
 		const next = status as PaymentStatus;
 		await prisma.$executeRaw`
-			UPDATE klip_order_payment SET status = ${next}, paid_at = ${next === 'paid' ? Prisma.sql`NOW()` : Prisma.sql`paid_at`}, updated_at = NOW()
+			UPDATE ${A.order_payment} SET status = ${next}, paid_at = ${next === 'paid' ? Prisma.sql`NOW()` : Prisma.sql`paid_at`}, updated_at = NOW()
 			WHERE order_id = ${orderId}`;
 		changes.push(`статус: ${PAYMENT_STATUS_NAMES[asStatus(row.status)]} → ${PAYMENT_STATUS_NAMES[next]}`);
 	}

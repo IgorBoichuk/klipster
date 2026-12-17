@@ -13,6 +13,7 @@ import { AdminError } from './adminAuth';
 import { ensureSiteTables } from './schema';
 import { slugify } from './admin/common';
 import { fetchPublic } from './net';
+import { A } from '@/server/tables';
 
 export const LOCAL_IMAGE_PREFIX = '/images/';
 export const MAX_IMAGE_BYTES = 15 * 1024 * 1024;
@@ -20,8 +21,8 @@ export const IMAGE_ACCEPT = 'image/webp,image/jpeg,image/png,image/avif,image/gi
 
 const storageDir = () => path.resolve(process.env.IMAGE_STORAGE_DIR || path.join(process.cwd(), 'storage', 'images'));
 
-// Папки зі статикою сайту (public/images/…) і банерів головної — щоб фото товарів їх не перекривали
-const RESERVED_FOLDERS = new Set(['avatar', 'loaders', 'banners']);
+// Папки зі статикою сайту (public/images/demo — фото демо-товарів) і банерів головної — щоб фото товарів їх не перекривали
+const RESERVED_FOLDERS = new Set(['demo', 'banners']);
 const DEFAULT_FOLDER = 'tovary';
 
 export const IMAGE_TYPES = {
@@ -141,7 +142,7 @@ export const knownImageSources = async (urls: string[]): Promise<Map<string, str
 	const hashes = [...byHash.keys()];
 	for (let index = 0; index < hashes.length; index += 1000) {
 		const rows = await prisma.$queryRaw<Array<{ hash: string; path: string }>>`
-			SELECT url_hash AS hash, path FROM klip_image_source WHERE url_hash IN (${Prisma.join(hashes.slice(index, index + 1000))})`;
+			SELECT url_hash AS hash, path FROM ${A.image_source} WHERE url_hash IN (${Prisma.join(hashes.slice(index, index + 1000))})`;
 		for (const row of rows) result.set(byHash.get(row.hash)!, row.path);
 	}
 	return result;
@@ -165,8 +166,9 @@ const findStored = async (folderName: string, baseName: string): Promise<string 
 /** Зменшує фото, щоб уміщалось у ширину × висоту (не збільшує); формат лишається той самий */
 const resizeImage = async (data: Buffer, maxWidth: number, maxHeight: number): Promise<Buffer> => {
 	if (!maxWidth && !maxHeight) return data;
-	const { default: sharp } = await import('sharp');
 	try {
+		// sharp — бібліотека під платформу сервера; якщо її немає (інша ОС), фото зберігається як є
+		const { default: sharp } = await import('sharp');
 		return await sharp(data)
 			.rotate()
 			.resize({ width: maxWidth || undefined, height: maxHeight || undefined, fit: 'inside', withoutEnlargement: true })
@@ -203,7 +205,7 @@ export const downloadImage = async (url: string, folder: string, fallbackName: s
 	}
 	await ensureSiteTables();
 	await prisma.$executeRaw`
-		INSERT INTO klip_image_source (url_hash, url, path, created_at) VALUES (${hashUrl(url)}, ${url}, ${stored}, NOW())
+		INSERT INTO ${A.image_source} (url_hash, url, path, created_at) VALUES (${hashUrl(url)}, ${url}, ${stored}, NOW())
 		ON DUPLICATE KEY UPDATE path = VALUES(path)`;
 	return stored;
 };

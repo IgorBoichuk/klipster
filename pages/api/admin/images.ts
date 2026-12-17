@@ -4,6 +4,7 @@ import { adminApi, AdminError } from '@/server/adminAuth';
 import { imageFolder, MAX_IMAGE_BYTES, saveImage } from '@/server/images';
 import { LANGUAGE_ID } from '@/server/admin/common';
 import { firstParam } from '@/server/http';
+import { T } from '@/server/tables';
 
 // Фото з комп’ютера: тіло запиту — сам файл. Фото товару — в папку основної категорії, банери (?folder=banners) — в папку banners
 export const config = { api: { bodyParser: false } };
@@ -33,7 +34,7 @@ export default adminApi({
 		const categoryId = Number(firstParam(req.query.category)) || 0;
 		const [category] = categoryId
 			? await prisma.$queryRaw<Array<{ name: string }>>`
-				SELECT name FROM oc_category_description WHERE category_id = ${categoryId} AND language_id = ${LANGUAGE_ID}`
+				SELECT name FROM ${T.category_description} WHERE category_id = ${categoryId} AND language_id = ${LANGUAGE_ID}`
 			: [];
 		return { path: await saveImage(data, imageFolder(category?.name), name) };
 	},

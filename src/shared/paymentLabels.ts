@@ -17,7 +17,7 @@ export const PAYMENT_METHOD_NAMES: Record<PaymentMethod, string> = {
 /** Порядок у списках */
 export const PAYMENT_METHODS: PaymentMethod[] = ['transfer', ...ONLINE_PROVIDERS, 'cod'];
 
-/** payment_code в oc_order — як у модулях OpenCart, щоб старі й нові замовлення читалися однаково */
+/** payment_code в order — як у модулях OpenCart, щоб старі й нові замовлення читалися однаково */
 export const PAYMENT_CODES: Record<PaymentMethod, string> = {
 	liqpay: 'liqpay',
 	wayforpay: 'wayforpay',

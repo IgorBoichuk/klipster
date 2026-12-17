@@ -1,4 +1,4 @@
-import LoaderImg from '../../public/images/avatar/avatar4.svg';
+import LoaderImg from '../../public/images/loader.svg';
 import Image from 'next/image';
 
 export const Loader = () => {

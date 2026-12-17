@@ -31,6 +31,7 @@ import { MULTI_SEPARATOR, parseBool, splitMulti, type Table, type TableRow, type
 import { ensureFilterGroup, parseDateText } from './entities';
 import { storeReport } from './report';
 import type { ExportFilters, ExportOptions, ImportIssue, ImportOptions, ImportPreview, ProductMatchKey, ReportRow } from '@/types/importExport';
+import { T, A } from '@/server/tables';
 
 // ---------- колонки ----------
 
@@ -247,12 +248,12 @@ const loadReference = async (): Promise<Reference> => {
 	const [attributes, manufacturers, stockStatuses] = await Promise.all([
 		prisma.$queryRaw<Array<{ id: number; name: string | null; groupSort: number | null; sort: number }>>`
 			SELECT a.attribute_id AS id, ad.name, ag.sort_order AS groupSort, a.sort_order AS sort
-			FROM oc_attribute a
-			LEFT JOIN oc_attribute_description ad ON ad.attribute_id = a.attribute_id AND ad.language_id = ${LANGUAGE_ID}
-			LEFT JOIN oc_attribute_group ag ON ag.attribute_group_id = a.attribute_group_id`,
-		prisma.$queryRaw<Array<{ id: number; name: string }>>`SELECT manufacturer_id AS id, name FROM oc_manufacturer`,
+			FROM ${T.attribute} a
+			LEFT JOIN ${T.attribute_description} ad ON ad.attribute_id = a.attribute_id AND ad.language_id = ${LANGUAGE_ID}
+			LEFT JOIN ${T.attribute_group} ag ON ag.attribute_group_id = a.attribute_group_id`,
+		prisma.$queryRaw<Array<{ id: number; name: string }>>`SELECT manufacturer_id AS id, name FROM ${T.manufacturer}`,
 		prisma.$queryRaw<Array<{ id: number; name: string }>>`
-			SELECT stock_status_id AS id, name FROM oc_stock_status WHERE language_id = ${LANGUAGE_ID}`,
+			SELECT stock_status_id AS id, name FROM ${T.stock_status} WHERE language_id = ${LANGUAGE_ID}`,
 	]);
 	return {
 		attributes: new Map(
@@ -339,38 +340,38 @@ const loadProductStates = async (ids?: number[], withDescription = true, extras:
 				p.noindex, ks.image_alt AS imageAlt, p.ean, p.upc, p.mpn, p.jan, p.isbn, p.location, p.weight, p.length, p.width, p.height,
 				CAST(p.date_available AS CHAR) AS dateAvailable, p.import_batch AS label, CAST(p.date_added AS CHAR) AS dateAdded,
 				CAST(p.date_modified AS CHAR) AS dateModified
-			FROM oc_product p
-			LEFT JOIN oc_product_description pd ON pd.product_id = p.product_id AND pd.language_id = ${LANGUAGE_ID}
-			LEFT JOIN klip_product_seo ks ON ks.product_id = p.product_id
+			FROM ${T.product} p
+			LEFT JOIN ${T.product_description} pd ON pd.product_id = p.product_id AND pd.language_id = ${LANGUAGE_ID}
+			LEFT JOIN ${A.product_seo} ks ON ks.product_id = p.product_id
 			${filter(Prisma.sql`p.product_id`)}
 			ORDER BY p.product_id`,
 		prisma.$queryRaw<Array<{ productId: number; categoryId: number; main: number }>>`
-			SELECT product_id AS productId, category_id AS categoryId, main_category AS main FROM oc_product_to_category
+			SELECT product_id AS productId, category_id AS categoryId, main_category AS main FROM ${T.product_to_category}
 			${filter(Prisma.sql`product_id`)}`,
 		prisma.$queryRaw<Array<{ productId: number; attributeId: number; text: string }>>`
-			SELECT product_id AS productId, attribute_id AS attributeId, text FROM oc_product_attribute
+			SELECT product_id AS productId, attribute_id AS attributeId, text FROM ${T.product_attribute}
 			${ids ? Prisma.sql`WHERE product_id IN (${Prisma.join(ids)}) AND` : Prisma.sql`WHERE`} language_id = ${LANGUAGE_ID}`,
 		prisma.$queryRaw<Array<{ productId: number; image: string | null }>>`
-			SELECT product_id AS productId, image FROM oc_product_image ${filter(Prisma.sql`product_id`)}
+			SELECT product_id AS productId, image FROM ${T.product_image} ${filter(Prisma.sql`product_id`)}
 			ORDER BY product_id, sort_order, product_image_id`,
 		prisma.$queryRaw<Array<{ query: string; keyword: string }>>`
-			SELECT query, keyword FROM oc_seo_url
+			SELECT query, keyword FROM ${T.seo_url}
 			WHERE store_id = ${STORE_ID} AND language_id = ${LANGUAGE_ID} AND query LIKE 'product_id=%'`,
 		extras.filters
 			? prisma.$queryRaw<Array<{ productId: number; name: string | null; groupName: string | null }>>`
-				SELECT pf.product_id AS productId, fd.name, fgd.name AS groupName FROM oc_product_filter pf
-				JOIN oc_filter f ON f.filter_id = pf.filter_id
-				LEFT JOIN oc_filter_description fd ON fd.filter_id = f.filter_id AND fd.language_id = ${LANGUAGE_ID}
-				LEFT JOIN oc_filter_group_description fgd ON fgd.filter_group_id = f.filter_group_id AND fgd.language_id = ${LANGUAGE_ID}
+				SELECT pf.product_id AS productId, fd.name, fgd.name AS groupName FROM ${T.product_filter} pf
+				JOIN ${T.filter} f ON f.filter_id = pf.filter_id
+				LEFT JOIN ${T.filter_description} fd ON fd.filter_id = f.filter_id AND fd.language_id = ${LANGUAGE_ID}
+				LEFT JOIN ${T.filter_group_description} fgd ON fgd.filter_group_id = f.filter_group_id AND fgd.language_id = ${LANGUAGE_ID}
 				${filter(Prisma.sql`pf.product_id`)}`
 			: Promise.resolve([]),
 		extras.related
 			? prisma.$queryRaw<Array<{ productId: number; relatedId: number }>>`
-				SELECT product_id AS productId, related_id AS relatedId FROM oc_product_related ${filter(Prisma.sql`product_id`)}`
+				SELECT product_id AS productId, related_id AS relatedId FROM ${T.product_related} ${filter(Prisma.sql`product_id`)}`
 			: Promise.resolve([]),
 		extras.special
 			? prisma.$queryRaw<Array<{ productId: number; price: Prisma.Decimal; dateStart: string | null; dateEnd: string | null }>>`
-				SELECT product_id AS productId, price, CAST(date_start AS CHAR) AS dateStart, CAST(date_end AS CHAR) AS dateEnd FROM oc_product_special
+				SELECT product_id AS productId, price, CAST(date_start AS CHAR) AS dateStart, CAST(date_end AS CHAR) AS dateEnd FROM ${T.product_special}
 				${filter(Prisma.sql`product_id`)} ORDER BY priority, price`
 			: Promise.resolve([]),
 	]);
@@ -490,7 +491,7 @@ export const selectProducts = async (filters: ExportFilters, extras: StateExtras
 	if (filters.categoryIds.length) {
 		const branches = (await Promise.all(filters.categoryIds.map(id => getBranchIds(id)))).flat();
 		const rows = await prisma.$queryRaw<Array<{ id: number }>>`
-			SELECT DISTINCT product_id AS id FROM oc_product_to_category WHERE category_id IN (${Prisma.join([...new Set(branches)])})`;
+			SELECT DISTINCT product_id AS id FROM ${T.product_to_category} WHERE category_id IN (${Prisma.join([...new Set(branches)])})`;
 		ids = rows.map(row => toNumber(row.id));
 	}
 	const states = await loadProductStates(ids, withDescription, extras);
@@ -935,7 +936,7 @@ const sameList = (a: Array<string | number>, b: Array<string | number>) =>
 		.join('\n');
 
 interface Change {
-	product: Partial<ProductState>; // поля oc_product / опису / SEO, які змінюються
+	product: Partial<ProductState>; // поля product / опису / SEO, які змінюються
 	manufacturer?: string; // назва бренду, якого ще немає
 	manufacturerId?: number;
 	categories?: string[];
@@ -1099,9 +1100,9 @@ const REMOVAL_STAGE: Record<RemovalAction, string> = { disable: 'Вимкнен�
 /** Наявні фільтри: «група: назва» (малими) → id */
 const loadFilterIds = async () => {
 	const rows = await prisma.$queryRaw<Array<{ id: number; name: string | null; groupName: string | null }>>`
-		SELECT f.filter_id AS id, fd.name, fgd.name AS groupName FROM oc_filter f
-		LEFT JOIN oc_filter_description fd ON fd.filter_id = f.filter_id AND fd.language_id = ${LANGUAGE_ID}
-		LEFT JOIN oc_filter_group_description fgd ON fgd.filter_group_id = f.filter_group_id AND fgd.language_id = ${LANGUAGE_ID}`;
+		SELECT f.filter_id AS id, fd.name, fgd.name AS groupName FROM ${T.filter} f
+		LEFT JOIN ${T.filter_description} fd ON fd.filter_id = f.filter_id AND fd.language_id = ${LANGUAGE_ID}
+		LEFT JOIN ${T.filter_group_description} fgd ON fgd.filter_group_id = f.filter_group_id AND fgd.language_id = ${LANGUAGE_ID}`;
 	return new Map(rows.map(row => [`${decodeText(row.groupName ?? '')}: ${decodeText(row.name ?? '')}`.toLowerCase(), toNumber(row.id)]));
 };
 
@@ -1502,11 +1503,11 @@ export const planProductImport = async (
 
 const createManufacturer = async (name: string): Promise<number> =>
 	withConnection(async tx => {
-		await tx.$executeRaw`INSERT INTO oc_manufacturer (name, image, sort_order, noindex) VALUES (${name}, '', 0, 1)`;
+		await tx.$executeRaw`INSERT INTO ${T.manufacturer} (name, image, sort_order, noindex) VALUES (${name}, '', 0, 1)`;
 		const id = await lastInsertId(tx);
-		await tx.$executeRaw`INSERT IGNORE INTO oc_manufacturer_to_store (manufacturer_id, store_id) VALUES (${id}, ${STORE_ID})`;
+		await tx.$executeRaw`INSERT IGNORE INTO ${T.manufacturer_to_store} (manufacturer_id, store_id) VALUES (${id}, ${STORE_ID})`;
 		await tx.$executeRaw`
-			INSERT IGNORE INTO oc_manufacturer_description
+			INSERT IGNORE INTO ${T.manufacturer_description}
 				(manufacturer_id, language_id, description, description3, meta_description, meta_keyword, meta_title, meta_h1)
 			VALUES (${id}, ${LANGUAGE_ID}, '', '', '', '', '', '')`;
 		return id;
@@ -1514,9 +1515,9 @@ const createManufacturer = async (name: string): Promise<number> =>
 
 const createAttribute = async (name: string): Promise<number> =>
 	withConnection(async tx => {
-		await tx.$executeRaw`INSERT INTO oc_attribute (attribute_group_id, sort_order) VALUES (${DEFAULT_ATTRIBUTE_GROUP_ID}, 0)`;
+		await tx.$executeRaw`INSERT INTO ${T.attribute} (attribute_group_id, sort_order) VALUES (${DEFAULT_ATTRIBUTE_GROUP_ID}, 0)`;
 		const id = await lastInsertId(tx);
-		await tx.$executeRaw`INSERT INTO oc_attribute_description (attribute_id, language_id, name) VALUES (${id}, ${LANGUAGE_ID}, ${name})`;
+		await tx.$executeRaw`INSERT INTO ${T.attribute_description} (attribute_id, language_id, name) VALUES (${id}, ${LANGUAGE_ID}, ${name})`;
 		return id;
 	});
 
@@ -1606,35 +1607,35 @@ const applyUpdate = async (id: number, change: Change, refs: Refs) => {
 		const productSets = Object.entries(product)
 			.filter(([key]) => columnOf(PRODUCT_COLUMN_SQL, key))
 			.map(([key, value]) => Prisma.sql`${Prisma.raw(columnOf(PRODUCT_COLUMN_SQL, key)!)} = ${sqlValue(value)}`);
-		await tx.$executeRaw`UPDATE oc_product SET ${Prisma.join([...productSets, Prisma.sql`date_modified = NOW()`])} WHERE product_id = ${id}`;
+		await tx.$executeRaw`UPDATE ${T.product} SET ${Prisma.join([...productSets, Prisma.sql`date_modified = NOW()`])} WHERE product_id = ${id}`;
 
 		const descriptionSets = Object.entries(product)
 			.filter(([key]) => columnOf(DESCRIPTION_COLUMN_SQL, key))
 			.map(([key, value]) => Prisma.sql`${Prisma.raw(columnOf(DESCRIPTION_COLUMN_SQL, key)!)} = ${value}`);
 		if (descriptionSets.length) {
 			await tx.$executeRaw`
-				INSERT IGNORE INTO oc_product_description
+				INSERT IGNORE INTO ${T.product_description}
 					(product_id, language_id, name, description, tag, meta_title, meta_description, meta_keyword, meta_h1)
 				VALUES (${id}, ${LANGUAGE_ID}, '', '', '', '', '', '', '')`;
 			await tx.$executeRaw`
-				UPDATE oc_product_description SET ${Prisma.join(descriptionSets)} WHERE product_id = ${id} AND language_id = ${LANGUAGE_ID}`;
+				UPDATE ${T.product_description} SET ${Prisma.join(descriptionSets)} WHERE product_id = ${id} AND language_id = ${LANGUAGE_ID}`;
 		}
 
 		if (product.keyword) await setKeyword(tx, `product_id=${id}`, product.keyword);
 		if (product.imageAlt !== undefined) {
 			if (product.imageAlt) {
 				await tx.$executeRaw`
-					INSERT INTO klip_product_seo (product_id, image_alt) VALUES (${id}, ${product.imageAlt})
+					INSERT INTO ${A.product_seo} (product_id, image_alt) VALUES (${id}, ${product.imageAlt})
 					ON DUPLICATE KEY UPDATE image_alt = VALUES(image_alt)`;
-			} else await tx.$executeRaw`DELETE FROM klip_product_seo WHERE product_id = ${id}`;
+			} else await tx.$executeRaw`DELETE FROM ${A.product_seo} WHERE product_id = ${id}`;
 		}
 
 		if (product.special !== undefined) {
-			await tx.$executeRaw`DELETE FROM oc_product_special WHERE product_id = ${id}`;
+			await tx.$executeRaw`DELETE FROM ${T.product_special} WHERE product_id = ${id}`;
 			if (product.special) {
 				const [price, start = '', end = ''] = product.special.split(':');
 				await tx.$executeRaw`
-					INSERT INTO oc_product_special (product_id, customer_group_id, priority, price, date_start, date_end)
+					INSERT INTO ${T.product_special} (product_id, customer_group_id, priority, price, date_start, date_end)
 					VALUES (${id}, ${refs.customerGroupId}, 1, ${Number(price)}, ${start || FAR_PAST}, ${end || FAR_FUTURE})`;
 			}
 		}
@@ -1642,34 +1643,34 @@ const applyUpdate = async (id: number, change: Change, refs: Refs) => {
 		if (change.categories) {
 			const ids = [...new Set(change.categories.map(refs.categoryId))];
 			const main = change.mainCategory ? refs.categoryId(change.mainCategory) : ids[0];
-			await tx.$executeRaw`DELETE FROM oc_product_to_category WHERE product_id = ${id}`;
+			await tx.$executeRaw`DELETE FROM ${T.product_to_category} WHERE product_id = ${id}`;
 			if (ids.length) {
 				await tx.$executeRaw`
-					INSERT INTO oc_product_to_category (product_id, category_id, main_category)
+					INSERT INTO ${T.product_to_category} (product_id, category_id, main_category)
 					VALUES ${Prisma.join(ids.map(categoryId => Prisma.sql`(${id}, ${categoryId}, ${categoryId === main ? 1 : 0})`))}`;
 			}
 		}
 
 		if (change.images) {
-			await tx.$executeRaw`DELETE FROM oc_product_image WHERE product_id = ${id}`;
+			await tx.$executeRaw`DELETE FROM ${T.product_image} WHERE product_id = ${id}`;
 			if (change.images.length) {
 				await tx.$executeRaw`
-					INSERT INTO oc_product_image (product_id, image, sort_order)
+					INSERT INTO ${T.product_image} (product_id, image, sort_order)
 					VALUES ${Prisma.join(change.images.map((image, index) => Prisma.sql`(${id}, ${image}, ${index})`))}`;
 			}
 		}
 
 		if (change.filters) {
-			await tx.$executeRaw`DELETE FROM oc_product_filter WHERE product_id = ${id}`;
+			await tx.$executeRaw`DELETE FROM ${T.product_filter} WHERE product_id = ${id}`;
 			const unique = [...new Set(filterIds)];
 			if (unique.length) {
 				await tx.$executeRaw`
-					INSERT IGNORE INTO oc_product_filter (product_id, filter_id) VALUES ${Prisma.join(unique.map(filterId => Prisma.sql`(${id}, ${filterId})`))}`;
+					INSERT IGNORE INTO ${T.product_filter} (product_id, filter_id) VALUES ${Prisma.join(unique.map(filterId => Prisma.sql`(${id}, ${filterId})`))}`;
 				if (refs.filterToCategory) {
 					await tx.$executeRaw`
-						INSERT IGNORE INTO oc_category_filter (category_id, filter_id)
-						SELECT pc.category_id, pf.filter_id FROM oc_product_to_category pc
-						JOIN oc_product_filter pf ON pf.product_id = pc.product_id
+						INSERT IGNORE INTO ${T.category_filter} (category_id, filter_id)
+						SELECT pc.category_id, pf.filter_id FROM ${T.product_to_category} pc
+						JOIN ${T.product_filter} pf ON pf.product_id = pc.product_id
 						WHERE pc.product_id = ${id}`;
 				}
 			}
@@ -1677,22 +1678,22 @@ const applyUpdate = async (id: number, change: Change, refs: Refs) => {
 
 		// Супутні — в обидва боки, як в адмінці OpenCart
 		if (change.related) {
-			await tx.$executeRaw`DELETE FROM oc_product_related WHERE product_id = ${id}`;
-			await tx.$executeRaw`DELETE FROM oc_product_related WHERE related_id = ${id}`;
+			await tx.$executeRaw`DELETE FROM ${T.product_related} WHERE product_id = ${id}`;
+			await tx.$executeRaw`DELETE FROM ${T.product_related} WHERE related_id = ${id}`;
 			const related = change.related.filter(relatedId => relatedId !== id);
 			if (related.length) {
 				await tx.$executeRaw`
-					INSERT IGNORE INTO oc_product_related (product_id, related_id)
+					INSERT IGNORE INTO ${T.product_related} (product_id, related_id)
 					VALUES ${Prisma.join(related.flatMap(relatedId => [Prisma.sql`(${id}, ${relatedId})`, Prisma.sql`(${relatedId}, ${id})`]))}`;
 			}
 		}
 
 		for (const [column, value] of change.attributes) {
 			const attributeId = column.id ?? refs.attributes.get(column)!;
-			await tx.$executeRaw`DELETE FROM oc_product_attribute WHERE product_id = ${id} AND attribute_id = ${attributeId}`;
+			await tx.$executeRaw`DELETE FROM ${T.product_attribute} WHERE product_id = ${id} AND attribute_id = ${attributeId}`;
 			if (value) {
 				await tx.$executeRaw`
-					INSERT INTO oc_product_attribute (product_id, attribute_id, language_id, text) VALUES (${id}, ${attributeId}, ${LANGUAGE_ID}, ${value})`;
+					INSERT INTO ${T.product_attribute} (product_id, attribute_id, language_id, text) VALUES (${id}, ${attributeId}, ${LANGUAGE_ID}, ${value})`;
 			}
 		}
 	});
@@ -1735,7 +1736,7 @@ const linkPendingRelated = async (rows: PlannedRow[]) => {
 	if (!links.size) return;
 	const pairs = [...links].map(item => item.split(':').map(Number));
 	await prisma.$executeRaw`
-		INSERT IGNORE INTO oc_product_related (product_id, related_id) VALUES ${Prisma.join(pairs.map(([a, b]) => Prisma.sql`(${a}, ${b})`))}`;
+		INSERT IGNORE INTO ${T.product_related} (product_id, related_id) VALUES ${Prisma.join(pairs.map(([a, b]) => Prisma.sql`(${a}, ${b})`))}`;
 };
 
 const applyCreate = async (parsed: ParsedValues, related: number[] | undefined, refs: Refs) => {
@@ -1776,7 +1777,7 @@ const applyCreate = async (parsed: ParsedValues, related: number[] | undefined, 
 	return result.id;
 };
 
-/** Поля oc_product, які змінюються в рядку; null — рядок потребує окремого запису (опис, категорії, фото…) */
+/** Поля product, які змінюються в рядку; null — рядок потребує окремого запису (опис, категорії, фото…) */
 const simpleProductUpdate = (change: Change, refs: Refs): Array<[string, unknown]> | null => {
 	if (change.categories || change.images || change.attributes.size || change.filters || change.related) return null;
 	const product = { ...change.product } as Partial<ProductState>;
@@ -1790,7 +1791,7 @@ const simpleProductUpdate = (change: Change, refs: Refs): Array<[string, unknown
 const BATCH_SIZE = 500;
 
 /**
- * Оновлення лише полів oc_product (ціни, залишки, статус…) — пачками по 500 одним запитом
+ * Оновлення лише полів product (ціни, залишки, статус…) — пачками по 500 одним запитом
  * замість кількох запитів на кожен товар: інакше 18 тис. товарів пишуться пів години.
  */
 const applySimpleBatch = async (columns: string[], rows: Array<{ id: number; values: unknown[] }>) => {
@@ -1801,7 +1802,7 @@ const applySimpleBatch = async (columns: string[], rows: Array<{ id: number; val
 	);
 	const sets = columns.map((column, index) => Prisma.raw(`p.${column} = v.c${index}`));
 	await prisma.$executeRaw`
-		UPDATE oc_product p JOIN (${Prisma.join(selects, ' UNION ALL ')}) v ON p.product_id = v.id
+		UPDATE ${T.product} p JOIN (${Prisma.join(selects, ' UNION ALL ')}) v ON p.product_id = v.id
 		SET ${Prisma.join([...sets, Prisma.raw('p.date_modified = NOW()')])}`;
 };
 
@@ -1884,7 +1885,7 @@ const applyRemovals = async (removals: ProductImportPlan['removals'], progress: 
 			progress.stage(`${REMOVAL_STAGE[action]}: ${index + chunk.length} з ${ids.length}`);
 			if (action === 'disable') await setProductsStatus(chunk, false);
 			else if (action === 'zero')
-				await prisma.$executeRaw`UPDATE oc_product SET quantity = 0, date_modified = NOW() WHERE product_id IN (${Prisma.join(chunk)})`;
+				await prisma.$executeRaw`UPDATE ${T.product} SET quantity = 0, date_modified = NOW() WHERE product_id IN (${Prisma.join(chunk)})`;
 			else await deleteProducts(chunk);
 			progress.removed(chunk.length);
 		}
@@ -1920,16 +1921,16 @@ export const applyProductImport = async (plan: ProductImportPlan, progress: Prog
 			if (known) return known;
 			if (!filterGroups) {
 				const rows = await prisma.$queryRaw<Array<{ id: number; name: string }>>`
-					SELECT filter_group_id AS id, name FROM oc_filter_group_description WHERE language_id = ${LANGUAGE_ID}`;
+					SELECT filter_group_id AS id, name FROM ${T.filter_group_description} WHERE language_id = ${LANGUAGE_ID}`;
 				filterGroups = new Map(rows.map(row => [decodeText(row.name).trim().toLowerCase(), toNumber(row.id)]));
 			}
 			const [group, ...rest] = name.split(':');
 			const groupId = await ensureFilterGroup(group.trim(), plan.options.createMissing, filterGroups);
 			const id = await withConnection(async tx => {
-				await tx.$executeRaw`INSERT INTO oc_filter (filter_group_id, sort_order) VALUES (${groupId}, 0)`;
+				await tx.$executeRaw`INSERT INTO ${T.filter} (filter_group_id, sort_order) VALUES (${groupId}, 0)`;
 				const id = await lastInsertId(tx);
 				await tx.$executeRaw`
-					INSERT INTO oc_filter_description (filter_id, language_id, filter_group_id, name) VALUES (${id}, ${LANGUAGE_ID}, ${groupId}, ${rest.join(':').trim()})`;
+					INSERT INTO ${T.filter_description} (filter_id, language_id, filter_group_id, name) VALUES (${id}, ${LANGUAGE_ID}, ${groupId}, ${rest.join(':').trim()})`;
 				return id;
 			});
 			filters.set(name.toLowerCase(), id);
@@ -1946,7 +1947,7 @@ export const applyProductImport = async (plan: ProductImportPlan, progress: Prog
 			return false;
 		});
 
-		// Прості оновлення (лише поля oc_product) — пачками, згрупованими за набором полів
+		// Прості оновлення (лише поля product) — пачками, згрупованими за набором полів
 		const groups = new Map<string, { columns: string[]; rows: Array<{ row: PlannedRow; values: unknown[] }> }>();
 		const single: PlannedRow[] = [];
 		for (const row of rows) {

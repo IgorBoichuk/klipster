@@ -70,7 +70,7 @@ export interface NpSenderInfo {
 	contacts: Array<{ ref: string; name: string; phone: string }>;
 }
 
-/** Доставка замовлення (klip_order_delivery) */
+/** Доставка замовлення (app_order_delivery) */
 export interface OrderDelivery {
 	carrier: Carrier;
 	service: 'warehouse' | 'courier';

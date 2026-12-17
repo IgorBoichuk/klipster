@@ -4,6 +4,7 @@ import { imageUrl } from '../catalog';
 import { LANGUAGE_ID, toNumber } from './common';
 import { getAdminCategories } from './categories';
 import type { AdminReference } from '@/types/admin';
+import { T } from '@/server/tables';
 
 /** Довідники для форм адмінки: категорії, характеристики, виробники, статуси */
 export const getReference = async (): Promise<AdminReference> => {
@@ -11,14 +12,14 @@ export const getReference = async (): Promise<AdminReference> => {
 		getAdminCategories(),
 		prisma.$queryRaw<Array<{ id: number; name: string; groupId: number }>>`
 			SELECT a.attribute_id AS id, ad.name, a.attribute_group_id AS groupId
-			FROM oc_attribute a
-			JOIN oc_attribute_description ad ON ad.attribute_id = a.attribute_id AND ad.language_id = ${LANGUAGE_ID}`,
+			FROM ${T.attribute} a
+			JOIN ${T.attribute_description} ad ON ad.attribute_id = a.attribute_id AND ad.language_id = ${LANGUAGE_ID}`,
 		prisma.$queryRaw<Array<{ id: number; name: string }>>`
-			SELECT attribute_group_id AS id, name FROM oc_attribute_group_description WHERE language_id = ${LANGUAGE_ID}`,
+			SELECT attribute_group_id AS id, name FROM ${T.attribute_group_description} WHERE language_id = ${LANGUAGE_ID}`,
 		prisma.$queryRaw<Array<{ id: number; name: string }>>`
-			SELECT manufacturer_id AS id, name FROM oc_manufacturer ORDER BY name`,
+			SELECT manufacturer_id AS id, name FROM ${T.manufacturer} ORDER BY name`,
 		prisma.$queryRaw<Array<{ id: number; name: string }>>`
-			SELECT stock_status_id AS id, name FROM oc_stock_status WHERE language_id = ${LANGUAGE_ID} ORDER BY name`,
+			SELECT stock_status_id AS id, name FROM ${T.stock_status} WHERE language_id = ${LANGUAGE_ID} ORDER BY name`,
 	]);
 
 	const groupNames = new Map(groups.map(group => [toNumber(group.id), decodeText(group.name)]));

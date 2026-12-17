@@ -134,7 +134,7 @@ const AdminCategoryEdit = () => {
 								<input id='sort' type='number' value={form.sortOrder} onChange={e => set('sortOrder', Number(e.target.value))} className={inputClass} />
 							</Field>
 							<Field label='Зображення' hint={`Шлях від ${reference.imageBaseUrl}`} htmlFor='image'>
-								<input id='image' value={form.image} onChange={e => set('image', e.target.value)} className={inputClass} placeholder='catalog/categories/clips.jpg' />
+								<input id='image' value={form.image} onChange={e => set('image', e.target.value)} className={inputClass} placeholder='catalog/categories/photo.jpg' />
 							</Field>
 							<div className='md:col-span-2'>
 								<Checkbox checked={form.status} onChange={value => set('status', value)} label='Категорію увімкнено (показується на сайті)' />

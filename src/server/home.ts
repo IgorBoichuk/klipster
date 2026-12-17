@@ -1,5 +1,5 @@
 /**
- * Налаштування головної сторінки (klip_setting, ключ «home»): порядок і видимість блоків,
+ * Налаштування головної сторінки (app_setting, ключ «home»): порядок і видимість блоків,
  * банер-карусель, розділи каталогу, рекомендовані товари, опис компанії.
  * Поки налаштування не збережені, опис компанії береться зі старого поля загальних налаштувань.
  */
@@ -11,6 +11,7 @@ import { AdminError } from './adminAuth';
 import { bool, int, str } from './admin/common';
 import { getSiteSettings } from './siteSettings';
 import type { BannerAspect, BannerMobileAspect, BannerTextPosition, HomeBanner, HomeBlock, HomeSettings, HomeView } from '@/types/home';
+import { A } from '@/server/tables';
 
 const SETTINGS_KEY = 'home';
 
@@ -156,7 +157,7 @@ export const parseHomeSettings = (body: Record<string, unknown>): HomeSettings =
 
 export const getHomeSettings = cached('site', async (): Promise<HomeSettings> => {
 	await ensureSiteTables();
-	const rows = await prisma.$queryRaw<Array<{ value: string }>>`SELECT value FROM klip_setting WHERE name = ${SETTINGS_KEY}`;
+	const rows = await prisma.$queryRaw<Array<{ value: string }>>`SELECT value FROM ${A.setting} WHERE name = ${SETTINGS_KEY}`;
 	if (!rows[0]) {
 		// Ще не зберігали: опис — зі старого поля «Про компанію» загальних налаштувань
 		const site = await getSiteSettings();
@@ -166,7 +167,7 @@ export const getHomeSettings = cached('site', async (): Promise<HomeSettings> =>
 		const saved = JSON.parse(rows[0].value) as Record<string, unknown>;
 		return parseHomeSettings({ ...DEFAULT_HOME, ...saved });
 	} catch (error) {
-		console.error('klip_setting.home is invalid — using defaults', error);
+		console.error('app_setting.home is invalid — using defaults', error);
 		return { ...DEFAULT_HOME, aboutHtml: (await getSiteSettings()).aboutHtml };
 	}
 });
@@ -174,7 +175,7 @@ export const getHomeSettings = cached('site', async (): Promise<HomeSettings> =>
 export const saveHomeSettings = async (settings: HomeSettings) => {
 	await ensureSiteTables();
 	await prisma.$executeRaw`
-		INSERT INTO klip_setting (name, value) VALUES (${SETTINGS_KEY}, ${JSON.stringify(settings)})
+		INSERT INTO ${A.setting} (name, value) VALUES (${SETTINGS_KEY}, ${JSON.stringify(settings)})
 		ON DUPLICATE KEY UPDATE value = VALUES(value)`;
 	invalidateCache('site');
 };

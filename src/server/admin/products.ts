@@ -28,6 +28,7 @@ import {
 	type Tx,
 } from './common';
 import type { AdminProduct, AdminProductAttributeValue, AdminProductList } from '@/types/admin';
+import { T, A } from '@/server/tables';
 
 const MAX_PAGE_SIZE = 200;
 
@@ -54,7 +55,7 @@ export const listProducts = async ({ q, categoryId, status, page, pageSize }: Pr
 	if (categoryId) {
 		const branch = await getBranchIds(categoryId);
 		conditions.push(Prisma.sql`p.product_id IN (
-			SELECT product_id FROM oc_product_to_category WHERE category_id IN (${Prisma.join(branch)}))`);
+			SELECT product_id FROM ${T.product_to_category} WHERE category_id IN (${Prisma.join(branch)}))`);
 	}
 	if (status) conditions.push(Prisma.sql`p.status = ${status === 'on' ? 1 : 0}`);
 
@@ -62,20 +63,30 @@ export const listProducts = async ({ q, categoryId, status, page, pageSize }: Pr
 
 	const [rows, totals] = await Promise.all([
 		prisma.$queryRaw<
-			Array<{ id: number; name: string | null; sku: string; model: string; price: Prisma.Decimal; quantity: number; status: number; image: string | null; category: string | null }>
+			Array<{
+				id: number;
+				name: string | null;
+				sku: string;
+				model: string;
+				price: Prisma.Decimal;
+				quantity: number;
+				status: number;
+				image: string | null;
+				category: string | null;
+			}>
 		>`
 			SELECT p.product_id AS id, pd.name, p.sku, p.model, p.price, p.quantity, p.status, p.image,
-				(SELECT cd.name FROM oc_product_to_category pc
-					JOIN oc_category_description cd ON cd.category_id = pc.category_id AND cd.language_id = ${LANGUAGE_ID}
+				(SELECT cd.name FROM ${T.product_to_category} pc
+					JOIN ${T.category_description} cd ON cd.category_id = pc.category_id AND cd.language_id = ${LANGUAGE_ID}
 					WHERE pc.product_id = p.product_id ORDER BY pc.main_category DESC LIMIT 1) AS category
-			FROM oc_product p
-			LEFT JOIN oc_product_description pd ON pd.product_id = p.product_id AND pd.language_id = ${LANGUAGE_ID}
+			FROM ${T.product} p
+			LEFT JOIN ${T.product_description} pd ON pd.product_id = p.product_id AND pd.language_id = ${LANGUAGE_ID}
 			${where}
 			ORDER BY p.product_id DESC
 			LIMIT ${size} OFFSET ${(page - 1) * size}`,
 		prisma.$queryRaw<Array<{ total: bigint }>>`
-			SELECT COUNT(*) AS total FROM oc_product p
-			LEFT JOIN oc_product_description pd ON pd.product_id = p.product_id AND pd.language_id = ${LANGUAGE_ID}
+			SELECT COUNT(*) AS total FROM ${T.product} p
+			LEFT JOIN ${T.product_description} pd ON pd.product_id = p.product_id AND pd.language_id = ${LANGUAGE_ID}
 			${where}`,
 	]);
 
@@ -104,35 +115,49 @@ export const getProductForm = async (id: number): Promise<AdminProduct> => {
 	const [rows, categories, attributes, images, keyword] = await Promise.all([
 		prisma.$queryRaw<
 			Array<{
-				name: string | null; model: string; sku: string; price: Prisma.Decimal; quantity: number; minimum: number;
-				subtract: number; stockStatusId: number; status: number; sortOrder: number; manufacturerId: number;
-				image: string | null; description: string | null; metaTitle: string | null; metaDescription: string | null;
-				metaH1: string | null; noindex: number; imageAlt: string | null;
+				name: string | null;
+				model: string;
+				sku: string;
+				price: Prisma.Decimal;
+				quantity: number;
+				minimum: number;
+				subtract: number;
+				stockStatusId: number;
+				status: number;
+				sortOrder: number;
+				manufacturerId: number;
+				image: string | null;
+				description: string | null;
+				metaTitle: string | null;
+				metaDescription: string | null;
+				metaH1: string | null;
+				noindex: number;
+				imageAlt: string | null;
 			}>
 		>`
 			SELECT pd.name, p.model, p.sku, p.price, p.quantity, p.minimum, p.subtract, p.stock_status_id AS stockStatusId,
 				p.status, p.sort_order AS sortOrder, p.manufacturer_id AS manufacturerId, p.image,
 				pd.description, pd.meta_title AS metaTitle, pd.meta_description AS metaDescription, pd.meta_h1 AS metaH1,
 				p.noindex, ks.image_alt AS imageAlt
-			FROM oc_product p
-			LEFT JOIN oc_product_description pd ON pd.product_id = p.product_id AND pd.language_id = ${LANGUAGE_ID}
-			LEFT JOIN klip_product_seo ks ON ks.product_id = p.product_id
+			FROM ${T.product} p
+			LEFT JOIN ${T.product_description} pd ON pd.product_id = p.product_id AND pd.language_id = ${LANGUAGE_ID}
+			LEFT JOIN ${A.product_seo} ks ON ks.product_id = p.product_id
 			WHERE p.product_id = ${id}`,
 		prisma.$queryRaw<Array<{ categoryId: number; main: number; keyword: string | null }>>`
 			SELECT pc.category_id AS categoryId, pc.main_category AS main, su.keyword
-			FROM oc_product_to_category pc
-			LEFT JOIN oc_seo_url su ON su.query = CONCAT('category_id=', pc.category_id)
+			FROM ${T.product_to_category} pc
+			LEFT JOIN ${T.seo_url} su ON su.query = CONCAT('category_id=', pc.category_id)
 				AND su.store_id = ${STORE_ID} AND su.language_id = ${LANGUAGE_ID}
 			WHERE pc.product_id = ${id}`,
 		prisma.$queryRaw<Array<{ attributeId: number; name: string | null; text: string }>>`
 			SELECT pa.attribute_id AS attributeId, ad.name, pa.text
-			FROM oc_product_attribute pa
-			LEFT JOIN oc_attribute a ON a.attribute_id = pa.attribute_id
-			LEFT JOIN oc_attribute_description ad ON ad.attribute_id = pa.attribute_id AND ad.language_id = ${LANGUAGE_ID}
+			FROM ${T.product_attribute} pa
+			LEFT JOIN ${T.attribute} a ON a.attribute_id = pa.attribute_id
+			LEFT JOIN ${T.attribute_description} ad ON ad.attribute_id = pa.attribute_id AND ad.language_id = ${LANGUAGE_ID}
 			WHERE pa.product_id = ${id} AND pa.language_id = ${LANGUAGE_ID}
 			ORDER BY a.attribute_group_id, a.sort_order, ad.name`,
 		prisma.$queryRaw<Array<{ image: string | null }>>`
-			SELECT image FROM oc_product_image WHERE product_id = ${id} ORDER BY sort_order, product_image_id`,
+			SELECT image FROM ${T.product_image} WHERE product_id = ${id} ORDER BY sort_order, product_image_id`,
 		getKeyword(`product_id=${id}`),
 	]);
 
@@ -171,18 +196,14 @@ export const getProductForm = async (id: number): Promise<AdminProduct> => {
 		})),
 		image: row.image ?? '',
 		images: images.map(item => item.image ?? '').filter(Boolean),
-		url: main
-			? `/categories/${encodeURIComponent(main.keyword || `c${main.categoryId}`)}/${encodeURIComponent(productKeyword)}`
-			: null,
+		url: main ? `/categories/${encodeURIComponent(main.keyword || `c${main.categoryId}`)}/${encodeURIComponent(productKeyword)}` : null,
 	};
 };
 
 // ---------- збереження ----------
 
 const parseProduct = (body: Record<string, unknown>) => {
-	const categoryIds = Array.isArray(body.categoryIds)
-		? Array.from(new Set(body.categoryIds.map(item => int(item, 'Категорії', { min: 1 }))))
-		: [];
+	const categoryIds = Array.isArray(body.categoryIds) ? Array.from(new Set(body.categoryIds.map(item => int(item, 'Категорії', { min: 1 })))) : [];
 	if (categoryIds.length > 50) throw new AdminError('Забагато категорій');
 	const mainCategoryId = body.mainCategoryId ? int(body.mainCategoryId, 'Основна категорія', { min: 1 }) : null;
 
@@ -231,7 +252,7 @@ type ProductInput = ReturnType<typeof parseProduct>;
 /** Знаходить характеристики за назвою, відсутні створює в групі «Default» */
 const resolveAttributes = async (tx: Tx, items: AdminProductAttributeValue[]) => {
 	const existing = await tx.$queryRaw<Array<{ id: number; name: string }>>`
-		SELECT attribute_id AS id, name FROM oc_attribute_description WHERE language_id = ${LANGUAGE_ID}`;
+		SELECT attribute_id AS id, name FROM ${T.attribute_description} WHERE language_id = ${LANGUAGE_ID}`;
 	const byName = new Map(existing.map(row => [decodeText(row.name).toLowerCase(), toNumber(row.id)]));
 	const ids = new Set(existing.map(row => toNumber(row.id)));
 
@@ -243,10 +264,10 @@ const resolveAttributes = async (tx: Tx, items: AdminProductAttributeValue[]) =>
 			if (!name) continue;
 			attributeId = byName.get(name.toLowerCase()) ?? null;
 			if (!attributeId) {
-				await tx.$executeRaw`INSERT INTO oc_attribute (attribute_group_id, sort_order) VALUES (${DEFAULT_ATTRIBUTE_GROUP_ID}, 0)`;
+				await tx.$executeRaw`INSERT INTO ${T.attribute} (attribute_group_id, sort_order) VALUES (${DEFAULT_ATTRIBUTE_GROUP_ID}, 0)`;
 				attributeId = await lastInsertId(tx);
 				await tx.$executeRaw`
-					INSERT INTO oc_attribute_description (attribute_id, language_id, name) VALUES (${attributeId}, ${LANGUAGE_ID}, ${name})`;
+					INSERT INTO ${T.attribute_description} (attribute_id, language_id, name) VALUES (${attributeId}, ${LANGUAGE_ID}, ${name})`;
 				byName.set(name.toLowerCase(), attributeId);
 				ids.add(attributeId);
 			}
@@ -262,64 +283,64 @@ const resolveAttributes = async (tx: Tx, items: AdminProductAttributeValue[]) =>
 const validateReferences = async (input: ProductInput) => {
 	if (input.categoryIds.length) {
 		const found = await prisma.$queryRaw<Array<{ id: number }>>`
-			SELECT category_id AS id FROM oc_category WHERE category_id IN (${Prisma.join(input.categoryIds)})`;
+			SELECT category_id AS id FROM ${T.category} WHERE category_id IN (${Prisma.join(input.categoryIds)})`;
 		if (found.length !== input.categoryIds.length) throw new AdminError('Деяких категорій не існує — оновіть сторінку');
 	}
 	if (input.stockStatusId) {
 		const found = await prisma.$queryRaw<Array<{ id: number }>>`
-			SELECT stock_status_id AS id FROM oc_stock_status WHERE stock_status_id = ${input.stockStatusId} LIMIT 1`;
+			SELECT stock_status_id AS id FROM ${T.stock_status} WHERE stock_status_id = ${input.stockStatusId} LIMIT 1`;
 		if (!found.length) throw new AdminError('Невідомий статус відсутності');
 	}
 	if (input.manufacturerId) {
 		const found = await prisma.$queryRaw<Array<{ id: number }>>`
-			SELECT manufacturer_id AS id FROM oc_manufacturer WHERE manufacturer_id = ${input.manufacturerId}`;
+			SELECT manufacturer_id AS id FROM ${T.manufacturer} WHERE manufacturer_id = ${input.manufacturerId}`;
 		if (!found.length) throw new AdminError('Невідомий виробник');
 	}
 };
 
-/** Пише описи, категорії, характеристики, фото й SEO-адресу товару (усе, крім oc_product) */
+/** Пише описи, категорії, характеристики, фото й SEO-адресу товару (усе, крім product) */
 const writeProductDetails = async (tx: Tx, productId: number, input: ProductInput) => {
 	await tx.$executeRaw`
-		INSERT INTO oc_product_description
+		INSERT INTO ${T.product_description}
 			(product_id, language_id, name, description, tag, meta_title, meta_description, meta_keyword, meta_h1)
 		VALUES (${productId}, ${LANGUAGE_ID}, ${input.name}, ${input.description}, '', ${input.metaTitle},
 			${input.metaDescription}, '', ${input.metaH1})
 		ON DUPLICATE KEY UPDATE name = VALUES(name), description = VALUES(description), meta_title = VALUES(meta_title),
 			meta_description = VALUES(meta_description), meta_h1 = VALUES(meta_h1)`;
 
-	await tx.$executeRaw`DELETE FROM oc_product_to_category WHERE product_id = ${productId}`;
+	await tx.$executeRaw`DELETE FROM ${T.product_to_category} WHERE product_id = ${productId}`;
 	if (input.categoryIds.length) {
 		await tx.$executeRaw`
-			INSERT INTO oc_product_to_category (product_id, category_id, main_category)
+			INSERT INTO ${T.product_to_category} (product_id, category_id, main_category)
 			VALUES ${Prisma.join(
 				input.categoryIds.map(categoryId => Prisma.sql`(${productId}, ${categoryId}, ${categoryId === input.mainCategoryId ? 1 : 0})`)
 			)}`;
 	}
 
 	const attributes = await resolveAttributes(tx, input.attributes);
-	await tx.$executeRaw`DELETE FROM oc_product_attribute WHERE product_id = ${productId}`;
+	await tx.$executeRaw`DELETE FROM ${T.product_attribute} WHERE product_id = ${productId}`;
 	if (attributes.size) {
 		await tx.$executeRaw`
-			INSERT INTO oc_product_attribute (product_id, attribute_id, language_id, text)
+			INSERT INTO ${T.product_attribute} (product_id, attribute_id, language_id, text)
 			VALUES ${Prisma.join([...attributes].map(([attributeId, text]) => Prisma.sql`(${productId}, ${attributeId}, ${LANGUAGE_ID}, ${text})`))}`;
 	}
 
-	await tx.$executeRaw`DELETE FROM oc_product_image WHERE product_id = ${productId}`;
+	await tx.$executeRaw`DELETE FROM ${T.product_image} WHERE product_id = ${productId}`;
 	if (input.images.length) {
 		await tx.$executeRaw`
-			INSERT INTO oc_product_image (product_id, image, sort_order)
+			INSERT INTO ${T.product_image} (product_id, image, sort_order)
 			VALUES ${Prisma.join(input.images.map((image, index) => Prisma.sql`(${productId}, ${image}, ${index})`))}`;
 	}
 
-	await tx.$executeRaw`INSERT IGNORE INTO oc_product_to_store (product_id, store_id) VALUES (${productId}, ${STORE_ID})`;
+	await tx.$executeRaw`INSERT IGNORE INTO ${T.product_to_store} (product_id, store_id) VALUES (${productId}, ${STORE_ID})`;
 	// ocStore: noindex = 1 — індексувати, 0 — ні
-	await tx.$executeRaw`UPDATE oc_product SET noindex = ${input.indexable ? 1 : 0} WHERE product_id = ${productId}`;
+	await tx.$executeRaw`UPDATE ${T.product} SET noindex = ${input.indexable ? 1 : 0} WHERE product_id = ${productId}`;
 	if (input.imageAlt) {
 		await tx.$executeRaw`
-			INSERT INTO klip_product_seo (product_id, image_alt) VALUES (${productId}, ${input.imageAlt})
+			INSERT INTO ${A.product_seo} (product_id, image_alt) VALUES (${productId}, ${input.imageAlt})
 			ON DUPLICATE KEY UPDATE image_alt = VALUES(image_alt)`;
 	} else {
-		await tx.$executeRaw`DELETE FROM klip_product_seo WHERE product_id = ${productId}`;
+		await tx.$executeRaw`DELETE FROM ${A.product_seo} WHERE product_id = ${productId}`;
 	}
 	// Як у старому магазині: адреса товару закінчується його id
 	const keyword = input.keyword || `${slugify(input.name) || 'tovar'}-${productId}`;
@@ -334,7 +355,7 @@ export const saveProduct = async (id: number | null, body: Record<string, unknow
 	const productId = await withConnection(async tx => {
 		if (id) {
 			const updated = await tx.$executeRaw`
-				UPDATE oc_product SET model = ${input.model}, sku = ${input.sku}, price = ${input.price},
+				UPDATE ${T.product} SET model = ${input.model}, sku = ${input.sku}, price = ${input.price},
 					quantity = ${input.quantity}, minimum = ${input.minimum}, subtract = ${input.subtract ? 1 : 0},
 					stock_status_id = ${input.stockStatusId}, status = ${input.status ? 1 : 0}, sort_order = ${input.sortOrder},
 					manufacturer_id = ${input.manufacturerId}, image = ${input.image}, date_modified = NOW()
@@ -345,7 +366,7 @@ export const saveProduct = async (id: number | null, body: Record<string, unknow
 		}
 
 		await tx.$executeRaw`
-			INSERT INTO oc_product SET model = ${input.model}, sku = ${input.sku}, upc = '', ean = '', jan = '', isbn = '',
+			INSERT INTO ${T.product} SET model = ${input.model}, sku = ${input.sku}, upc = '', ean = '', jan = '', isbn = '',
 				mpn = '', location = '', quantity = ${input.quantity}, stock_status_id = ${input.stockStatusId},
 				image = ${input.image}, manufacturer_id = ${input.manufacturerId}, shipping = 1, price = ${input.price},
 				points = 0, tax_class_id = 0, date_available = CURDATE(), weight_class_id = 1, length_class_id = 1,
@@ -372,23 +393,23 @@ export const saveProduct = async (id: number | null, body: Record<string, unknow
 const deleteProductRows = async (db: Tx | typeof prisma, ids: number[]) => {
 	const list = Prisma.join(ids);
 	const queries = Prisma.join(ids.map(id => `product_id=${id}`));
-	await db.$executeRaw`DELETE FROM oc_product WHERE product_id IN (${list})`;
-	await db.$executeRaw`DELETE FROM oc_product_description WHERE product_id IN (${list})`;
-	await db.$executeRaw`DELETE FROM oc_product_to_category WHERE product_id IN (${list})`;
-	await db.$executeRaw`DELETE FROM oc_product_attribute WHERE product_id IN (${list})`;
-	await db.$executeRaw`DELETE FROM oc_product_image WHERE product_id IN (${list})`;
-	await db.$executeRaw`DELETE FROM oc_product_to_store WHERE product_id IN (${list})`;
-	await db.$executeRaw`DELETE FROM oc_product_to_layout WHERE product_id IN (${list})`;
-	await db.$executeRaw`DELETE FROM oc_product_special WHERE product_id IN (${list})`;
-	await db.$executeRaw`DELETE FROM oc_product_discount WHERE product_id IN (${list})`;
-	await db.$executeRaw`DELETE FROM oc_product_option WHERE product_id IN (${list})`;
-	await db.$executeRaw`DELETE FROM klip_product_seo WHERE product_id IN (${list})`;
-	await db.$executeRaw`DELETE FROM oc_product_option_value WHERE product_id IN (${list})`;
-	await db.$executeRaw`DELETE FROM oc_product_filter WHERE product_id IN (${list})`;
-	await db.$executeRaw`DELETE FROM oc_product_reward WHERE product_id IN (${list})`;
-	await db.$executeRaw`DELETE FROM oc_product_to_download WHERE product_id IN (${list})`;
-	await db.$executeRaw`DELETE FROM oc_product_related WHERE product_id IN (${list}) OR related_id IN (${list})`;
-	await db.$executeRaw`DELETE FROM oc_seo_url WHERE query IN (${queries})`;
+	await db.$executeRaw`DELETE FROM ${T.product} WHERE product_id IN (${list})`;
+	await db.$executeRaw`DELETE FROM ${T.product_description} WHERE product_id IN (${list})`;
+	await db.$executeRaw`DELETE FROM ${T.product_to_category} WHERE product_id IN (${list})`;
+	await db.$executeRaw`DELETE FROM ${T.product_attribute} WHERE product_id IN (${list})`;
+	await db.$executeRaw`DELETE FROM ${T.product_image} WHERE product_id IN (${list})`;
+	await db.$executeRaw`DELETE FROM ${T.product_to_store} WHERE product_id IN (${list})`;
+	await db.$executeRaw`DELETE FROM ${T.product_to_layout} WHERE product_id IN (${list})`;
+	await db.$executeRaw`DELETE FROM ${T.product_special} WHERE product_id IN (${list})`;
+	await db.$executeRaw`DELETE FROM ${T.product_discount} WHERE product_id IN (${list})`;
+	await db.$executeRaw`DELETE FROM ${T.product_option} WHERE product_id IN (${list})`;
+	await db.$executeRaw`DELETE FROM ${A.product_seo} WHERE product_id IN (${list})`;
+	await db.$executeRaw`DELETE FROM ${T.product_option_value} WHERE product_id IN (${list})`;
+	await db.$executeRaw`DELETE FROM ${T.product_filter} WHERE product_id IN (${list})`;
+	await db.$executeRaw`DELETE FROM ${T.product_reward} WHERE product_id IN (${list})`;
+	await db.$executeRaw`DELETE FROM ${T.product_to_download} WHERE product_id IN (${list})`;
+	await db.$executeRaw`DELETE FROM ${T.product_related} WHERE product_id IN (${list}) OR related_id IN (${list})`;
+	await db.$executeRaw`DELETE FROM ${T.seo_url} WHERE query IN (${queries})`;
 };
 
 /** Видаляє товари. Уже оформлені замовлення зберігають свою копію назви й ціни */
@@ -402,6 +423,6 @@ export const deleteProducts = async (ids: number[]) => {
 export const setProductsStatus = async (ids: number[], status: boolean) => {
 	if (!ids.length) return;
 	await prisma.$executeRaw`
-		UPDATE oc_product SET status = ${status ? 1 : 0}, date_modified = NOW() WHERE product_id IN (${Prisma.join(ids)})`;
+		UPDATE ${T.product} SET status = ${status ? 1 : 0}, date_modified = NOW() WHERE product_id IN (${Prisma.join(ids)})`;
 	invalidateCatalog();
 };

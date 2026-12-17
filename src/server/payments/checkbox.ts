@@ -16,6 +16,7 @@ import { addOrderHistory, getOrderPayment } from './payments';
 import { asRecord, asString, request } from './provider';
 import { isOnline } from '@/shared/paymentLabels';
 import type { CheckboxSettings, OrderReceipt } from '@/types/payments';
+import { T, A } from '@/server/tables';
 
 const API = 'https://api.checkbox.ua/api/v1';
 const CLIENT_HEADERS = { 'X-Client-Name': 'Shop site', 'X-Client-Version': '1.0' };
@@ -138,7 +139,7 @@ interface ReceiptRow {
 export const loadReceipt = async (orderId: number): Promise<OrderReceipt | null> => {
 	const rows = await prisma.$queryRaw<ReceiptRow[]>`
 		SELECT receipt_id AS receiptId, status, fiscal_code AS fiscalCode, tax_url AS taxUrl, error, created_by AS createdBy, created_at AS createdAt
-		FROM klip_order_receipt WHERE order_id = ${orderId}`;
+		FROM ${A.order_receipt} WHERE order_id = ${orderId}`;
 	const row = rows[0];
 	return row
 		? {
@@ -160,7 +161,7 @@ const saveReceipt = async (
 	createdBy: string
 ) => {
 	await prisma.$executeRaw`
-		INSERT INTO klip_order_receipt (order_id, receipt_id, status, fiscal_code, tax_url, error, created_by, created_at, updated_at)
+		INSERT INTO ${A.order_receipt} (order_id, receipt_id, status, fiscal_code, tax_url, error, created_by, created_at, updated_at)
 		VALUES (${orderId}, ${receiptId}, ${fields.status}, ${fields.fiscalCode ?? ''}, ${(fields.taxUrl ?? '').slice(0, 500)}, ${(fields.error ?? '').slice(0, 1000)},
 			${createdBy.slice(0, 64)}, NOW(), NOW())
 		ON DUPLICATE KEY UPDATE receipt_id = VALUES(receipt_id), status = VALUES(status), fiscal_code = VALUES(fiscal_code),
@@ -191,7 +192,7 @@ export const issueReceipt = async (orderId: number, createdBy: string): Promise<
 	if (!settings.enabled || !isConfigured(allSettings, 'checkbox')) throw new AdminError('Checkbox не налаштовано: Налаштування → Чеки (Checkbox)');
 
 	const orders = await prisma.$queryRaw<Array<{ total: Prisma.Decimal; email: string; paymentCode: string; paymentMethod: string }>>`
-		SELECT total, email, payment_code AS paymentCode, payment_method AS paymentMethod FROM oc_order WHERE order_id = ${orderId}`;
+		SELECT total, email, payment_code AS paymentCode, payment_method AS paymentMethod FROM ${T.order} WHERE order_id = ${orderId}`;
 	if (!orders[0]) throw new AdminError('Замовлення не знайдено', 404);
 	const order = orders[0];
 	const payment = await getOrderPayment(orderId, {
@@ -217,7 +218,7 @@ export const issueReceipt = async (orderId: number, createdBy: string): Promise<
 		Array<{ productId: number; name: string; model: string; sku: string | null; quantity: number; price: Prisma.Decimal }>
 	>`
 		SELECT op.product_id AS productId, op.name, op.model, p.sku, op.quantity, op.price
-		FROM oc_order_product op LEFT JOIN oc_product p ON p.product_id = op.product_id
+		FROM ${T.order_product} op LEFT JOIN ${T.product} p ON p.product_id = op.product_id
 		WHERE op.order_id = ${orderId} ORDER BY op.order_product_id`;
 	if (!items.length) throw new AdminError('У замовленні немає товарів');
 	const goods = items.map(item => ({

@@ -13,6 +13,7 @@ import { getShippingSettings } from './settings';
 import { npCall } from './novaposhtaApi';
 import { getShipmentLifecycle } from './ukrposhtaApi';
 import type { Carrier } from '@/types/shipping';
+import { T, A } from '@/server/tables';
 
 type Stage = 'created' | 'shipped' | 'completed' | 'none';
 
@@ -44,7 +45,13 @@ const UP_TEXT: Record<string, string> = {
 	DELETED: 'Видалено',
 };
 const upStage = (status: string): Stage =>
-	status === 'DELIVERED' ? 'completed' : status === 'CREATED' ? 'created' : status === 'CANCELED' || status === 'DELETED' || !status ? 'none' : 'shipped';
+	status === 'DELIVERED'
+		? 'completed'
+		: status === 'CREATED'
+			? 'created'
+			: status === 'CANCELED' || status === 'DELETED' || !status
+				? 'none'
+				: 'shipped';
 
 interface Candidate {
 	orderId: number;
@@ -63,7 +70,8 @@ const trackNovaPoshta = async (apiKey: string, items: Candidate[]) => {
 		});
 		for (const row of response.data) {
 			const item = chunk.find(candidate => candidate.number === String(row.Number));
-			if (item) results.set(item.orderId, { code: String(row.StatusCode ?? ''), text: row.Status ?? '', stage: npStage(String(row.StatusCode ?? '')) });
+			if (item)
+				results.set(item.orderId, { code: String(row.StatusCode ?? ''), text: row.Status ?? '', stage: npStage(String(row.StatusCode ?? '')) });
 		}
 	}
 	return results;
@@ -93,7 +101,7 @@ export const refreshTracking = async (orderId?: number) => {
 	const candidates = (
 		await prisma.$queryRaw<Array<{ orderId: number; carrier: string; number: string; ref: string; telephone: string }>>`
 			SELECT s.order_id AS orderId, s.carrier, s.number, s.ref, o.telephone
-			FROM klip_order_shipment s JOIN oc_order o ON o.order_id = s.order_id
+			FROM ${A.order_shipment} s JOIN ${T.order} o ON o.order_id = s.order_id
 			WHERE ${where}`
 	).map(row => ({ ...row, orderId: toNumber(row.orderId), carrier: row.carrier as Carrier }));
 	if (!candidates.length) return null;
@@ -102,12 +110,14 @@ export const refreshTracking = async (orderId?: number) => {
 	const results = new Map<number, TrackResult>();
 	const np = candidates.filter(item => item.carrier === 'novaposhta');
 	const up = candidates.filter(item => item.carrier === 'ukrposhta');
-	if (np.length && settings.novaposhta.apiKey) for (const [id, result] of await trackNovaPoshta(settings.novaposhta.apiKey, np)) results.set(id, result);
-	if (up.length && settings.ukrposhta.bearer && settings.ukrposhta.token) for (const [id, result] of await trackUkrposhta(up)) results.set(id, result);
+	if (np.length && settings.novaposhta.apiKey)
+		for (const [id, result] of await trackNovaPoshta(settings.novaposhta.apiKey, np)) results.set(id, result);
+	if (up.length && settings.ukrposhta.bearer && settings.ukrposhta.token)
+		for (const [id, result] of await trackUkrposhta(up)) results.set(id, result);
 
 	for (const [id, result] of results) {
 		await prisma.$executeRaw`
-			INSERT INTO klip_shipment_tracking (order_id, status_code, status_text, checked_at)
+			INSERT INTO ${A.shipment_tracking} (order_id, status_code, status_text, checked_at)
 			VALUES (${id}, ${result.code.slice(0, 30)}, ${result.text.slice(0, 255)}, NOW())
 			ON DUPLICATE KEY UPDATE status_code = VALUES(status_code), status_text = VALUES(status_text), checked_at = VALUES(checked_at)`;
 		if (result.stage === 'shipped' || result.stage === 'completed') {
@@ -115,7 +125,7 @@ export const refreshTracking = async (orderId?: number) => {
 			await advanceOrderStatus(id, result.stage, `${STAGE_COMMENT[result.stage]} (ЕН ${number}): ${result.text}`.slice(0, 500));
 		}
 	}
-	return orderId ? results.get(orderId) ?? null : null;
+	return orderId ? (results.get(orderId) ?? null) : null;
 };
 
 /** Ручна перевірка одного замовлення */
@@ -125,22 +135,22 @@ export const refreshOrderTracking = async (orderId: number) => {
 	return result;
 };
 
-const memory = globalThis as unknown as { klipTrackingTimer?: NodeJS.Timeout; klipTrackingRunning?: boolean };
+const memory = globalThis as unknown as { storeTrackingTimer?: NodeJS.Timeout; storeTrackingRunning?: boolean };
 
 export const scheduleTracking = () => {
-	if (memory.klipTrackingTimer) return;
+	if (memory.storeTrackingTimer) return;
 	const tick = async () => {
-		if (memory.klipTrackingRunning) return;
-		memory.klipTrackingRunning = true;
+		if (memory.storeTrackingRunning) return;
+		memory.storeTrackingRunning = true;
 		try {
 			await refreshTracking();
 		} catch (error) {
 			console.error('Shipment tracking failed:', error);
 		} finally {
-			memory.klipTrackingRunning = false;
+			memory.storeTrackingRunning = false;
 		}
 	};
-	memory.klipTrackingTimer = setInterval(tick, 30 * 60 * 1000);
-	memory.klipTrackingTimer.unref?.();
+	memory.storeTrackingTimer = setInterval(tick, 30 * 60 * 1000);
+	memory.storeTrackingTimer.unref?.();
 	setTimeout(tick, 2 * 60 * 1000).unref?.();
 };

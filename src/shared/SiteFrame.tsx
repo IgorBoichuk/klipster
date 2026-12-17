@@ -10,10 +10,10 @@ interface SiteFrameProps {
 	children: ReactNode;
 }
 
-// Шапка й підвал магазину — на всіх сторінках, крім адмінки (у неї власний макет)
+// Шапка й підвал магазину — на всіх сторінках, крім адмінки (у неї власний макет) і майстра установки
 export const SiteFrame = ({ header, footer, after, children }: SiteFrameProps) => {
 	const pathname = usePathname() ?? '';
-	if (pathname === '/admin' || pathname.startsWith('/admin/')) return <>{children}</>;
+	if (pathname === '/admin' || pathname.startsWith('/admin/') || pathname === '/install') return <>{children}</>;
 
 	return (
 		<>

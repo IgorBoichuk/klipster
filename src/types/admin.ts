@@ -70,7 +70,7 @@ export interface AdminProduct {
 	metaTitle: string;
 	metaDescription: string;
 	metaH1: string;
-	indexable: boolean; // false — noindex (oc_product.noindex = 0)
+	indexable: boolean; // false — noindex (product.noindex = 0)
 	imageAlt: string; // alt фото; порожнє — «назва бренд артикул»
 	keyword: string;
 	categoryIds: number[];
@@ -92,7 +92,7 @@ export interface AdminCategoryForm {
 	metaTitle: string;
 	metaDescription: string;
 	metaH1: string;
-	indexable: boolean; // false — noindex (oc_category.noindex = 0)
+	indexable: boolean; // false — noindex (category.noindex = 0)
 	keyword: string;
 }
 

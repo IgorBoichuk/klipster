@@ -12,6 +12,7 @@ import { ensureSiteTables } from '../schema';
 import { FILTER_ALIASES } from '@/config';
 import { bool, DEFAULT_ATTRIBUTE_GROUP_ID, escapeLike, int, LANGUAGE_ID, lastInsertId, str, toNumber, withConnection } from './common';
 import type { AdminAttributeForm, AdminAttributeGroup, AdminAttributeList, AdminAttributeSort, AdminAttributeValue } from '@/types/admin';
+import { T, A } from '@/server/tables';
 
 const MAX_PAGE_SIZE = 200;
 const PREVIEW_VALUES = 6;
@@ -28,7 +29,7 @@ const collectValues = async (attributeIds: number[]): Promise<Map<number, AdminA
 	const result = new Map<number, AdminAttributeValue[]>();
 	if (!attributeIds.length) return result;
 	const rows = await prisma.$queryRaw<Array<{ attributeId: number; text: string }>>`
-		SELECT attribute_id AS attributeId, text FROM oc_product_attribute
+		SELECT attribute_id AS attributeId, text FROM ${T.product_attribute}
 		WHERE language_id = ${LANGUAGE_ID} AND attribute_id IN (${Prisma.join(attributeIds)})`;
 	const counts = new Map<number, Map<string, number>>();
 	for (const row of rows) {
@@ -79,19 +80,19 @@ export const listAttributes = async ({ q, groupId, sort, order, page, pageSize }
 		prisma.$queryRaw<Array<{ id: number; name: string | null; groupId: number; groupName: string | null; sortOrder: number; productCount: bigint }>>`
 			SELECT a.attribute_id AS id, ad.name, a.attribute_group_id AS groupId, agd.name AS groupName, a.sort_order AS sortOrder,
 				IFNULL(pc.total, 0) AS productCount
-			FROM oc_attribute a
-			LEFT JOIN oc_attribute_description ad ON ad.attribute_id = a.attribute_id AND ad.language_id = ${LANGUAGE_ID}
-			-- Один прохід по oc_product_attribute: індексу за attribute_id немає, підзапит на кожен рядок дуже повільний
+			FROM ${T.attribute} a
+			LEFT JOIN ${T.attribute_description} ad ON ad.attribute_id = a.attribute_id AND ad.language_id = ${LANGUAGE_ID}
+			-- Один прохід по ${T.product_attribute}: індексу за attribute_id немає, підзапит на кожен рядок дуже повільний
 			LEFT JOIN (
-				SELECT attribute_id, COUNT(*) AS total FROM oc_product_attribute WHERE language_id = ${LANGUAGE_ID} GROUP BY attribute_id
+				SELECT attribute_id, COUNT(*) AS total FROM ${T.product_attribute} WHERE language_id = ${LANGUAGE_ID} GROUP BY attribute_id
 			) pc ON pc.attribute_id = a.attribute_id
-			LEFT JOIN oc_attribute_group_description agd ON agd.attribute_group_id = a.attribute_group_id AND agd.language_id = ${LANGUAGE_ID}
+			LEFT JOIN ${T.attribute_group_description} agd ON agd.attribute_group_id = a.attribute_group_id AND agd.language_id = ${LANGUAGE_ID}
 			${where}
 			ORDER BY ${SORT_COLUMNS[sort]} ${direction}, ad.name ASC
 			LIMIT ${size} OFFSET ${(page - 1) * size}`,
 		prisma.$queryRaw<Array<{ total: bigint }>>`
-			SELECT COUNT(*) AS total FROM oc_attribute a
-			LEFT JOIN oc_attribute_description ad ON ad.attribute_id = a.attribute_id AND ad.language_id = ${LANGUAGE_ID}
+			SELECT COUNT(*) AS total FROM ${T.attribute} a
+			LEFT JOIN ${T.attribute_description} ad ON ad.attribute_id = a.attribute_id AND ad.language_id = ${LANGUAGE_ID}
 			${where}`,
 	]);
 
@@ -117,9 +118,9 @@ export const listAttributes = async ({ q, groupId, sort, order, page, pageSize }
 export const getAttributeForm = async (id: number): Promise<AdminAttributeForm> => {
 	const rows = await prisma.$queryRaw<Array<{ name: string | null; groupId: number; sortOrder: number; productCount: bigint }>>`
 		SELECT ad.name, a.attribute_group_id AS groupId, a.sort_order AS sortOrder,
-			(SELECT COUNT(DISTINCT pa.product_id) FROM oc_product_attribute pa WHERE pa.attribute_id = a.attribute_id) AS productCount
-		FROM oc_attribute a
-		LEFT JOIN oc_attribute_description ad ON ad.attribute_id = a.attribute_id AND ad.language_id = ${LANGUAGE_ID}
+			(SELECT COUNT(DISTINCT pa.product_id) FROM ${T.product_attribute} pa WHERE pa.attribute_id = a.attribute_id) AS productCount
+		FROM ${T.attribute} a
+		LEFT JOIN ${T.attribute_description} ad ON ad.attribute_id = a.attribute_id AND ad.language_id = ${LANGUAGE_ID}
 		WHERE a.attribute_id = ${id}`;
 	const row = rows[0];
 	if (!row) throw new AdminError('Характеристику не знайдено', 404);
@@ -137,7 +138,7 @@ export const getAttributeForm = async (id: number): Promise<AdminAttributeForm> 
 /** Назви характеристик унікальні: форма товару знаходить характеристику саме за назвою */
 const assertUniqueAttributeName = async (name: string, exceptId: number) => {
 	const rows = await prisma.$queryRaw<Array<{ id: number; name: string }>>`
-		SELECT attribute_id AS id, name FROM oc_attribute_description WHERE language_id = ${LANGUAGE_ID} AND attribute_id <> ${exceptId}`;
+		SELECT attribute_id AS id, name FROM ${T.attribute_description} WHERE language_id = ${LANGUAGE_ID} AND attribute_id <> ${exceptId}`;
 	const lower = name.toLowerCase();
 	if (rows.some(row => decodeText(row.name).toLowerCase() === lower)) {
 		throw new AdminError(`Характеристика «${name}» вже є`, 409);
@@ -146,7 +147,7 @@ const assertUniqueAttributeName = async (name: string, exceptId: number) => {
 
 const assertGroupExists = async (groupId: number) => {
 	const rows = await prisma.$queryRaw<Array<{ id: number }>>`
-		SELECT attribute_group_id AS id FROM oc_attribute_group WHERE attribute_group_id = ${groupId}`;
+		SELECT attribute_group_id AS id FROM ${T.attribute_group} WHERE attribute_group_id = ${groupId}`;
 	if (!rows.length) throw new AdminError('Оберіть групу характеристик');
 };
 
@@ -160,21 +161,21 @@ export const saveAttribute = async (id: number | null, body: Record<string, unkn
 	const attributeId = await withConnection(async tx => {
 		if (id) {
 			const updated = await tx.$executeRaw`
-				UPDATE oc_attribute SET attribute_group_id = ${groupId}, sort_order = ${sortOrder} WHERE attribute_id = ${id}`;
+				UPDATE ${T.attribute} SET attribute_group_id = ${groupId}, sort_order = ${sortOrder} WHERE attribute_id = ${id}`;
 			// MySQL повертає 0 змінених рядків, якщо значення ті самі, тому перевіряємо існування окремо
 			if (!updated) {
-				const exists = await tx.$queryRaw<Array<{ id: number }>>`SELECT attribute_id AS id FROM oc_attribute WHERE attribute_id = ${id}`;
+				const exists = await tx.$queryRaw<Array<{ id: number }>>`SELECT attribute_id AS id FROM ${T.attribute} WHERE attribute_id = ${id}`;
 				if (!exists.length) throw new AdminError('Характеристику не знайдено', 404);
 			}
 			await tx.$executeRaw`
-				INSERT INTO oc_attribute_description (attribute_id, language_id, name) VALUES (${id}, ${LANGUAGE_ID}, ${name})
+				INSERT INTO ${T.attribute_description} (attribute_id, language_id, name) VALUES (${id}, ${LANGUAGE_ID}, ${name})
 				ON DUPLICATE KEY UPDATE name = VALUES(name)`;
 			return id;
 		}
-		await tx.$executeRaw`INSERT INTO oc_attribute (attribute_group_id, sort_order) VALUES (${groupId}, ${sortOrder})`;
+		await tx.$executeRaw`INSERT INTO ${T.attribute} (attribute_group_id, sort_order) VALUES (${groupId}, ${sortOrder})`;
 		const newId = await lastInsertId(tx);
 		await tx.$executeRaw`
-			INSERT INTO oc_attribute_description (attribute_id, language_id, name) VALUES (${newId}, ${LANGUAGE_ID}, ${name})`;
+			INSERT INTO ${T.attribute_description} (attribute_id, language_id, name) VALUES (${newId}, ${LANGUAGE_ID}, ${name})`;
 		return newId;
 	});
 
@@ -193,7 +194,7 @@ export const renameAttributeValue = async (attributeId: number, body: Record<str
 	if (from === to) return { updated: 0 };
 
 	const rows = await prisma.$queryRaw<Array<{ productId: number; text: string }>>`
-		SELECT product_id AS productId, text FROM oc_product_attribute
+		SELECT product_id AS productId, text FROM ${T.product_attribute}
 		WHERE language_id = ${LANGUAGE_ID} AND attribute_id = ${attributeId}`;
 	const byText = new Map<string, number[]>();
 	for (const row of rows) {
@@ -223,7 +224,7 @@ const updateTexts = async (attributeId: number, byText: Map<string, number[]>) =
 	for (const [text, ids] of byText) {
 		for (let start = 0; start < ids.length; start += 1000) {
 			updated += await prisma.$executeRaw`
-				UPDATE oc_product_attribute SET text = ${text}
+				UPDATE ${T.product_attribute} SET text = ${text}
 				WHERE language_id = ${LANGUAGE_ID} AND attribute_id = ${attributeId} AND product_id IN (${Prisma.join(ids.slice(start, start + 1000))})`;
 		}
 	}
@@ -245,12 +246,12 @@ export const mergeAttribute = async (sourceId: number, body: Record<string, unkn
 		throw new AdminError('Цю характеристику видалити не можна: на неї посилаються адреси фільтрів сайту (марка, модель, місце, колір)');
 	}
 	const existing = await prisma.$queryRaw<Array<{ id: number }>>`
-		SELECT attribute_id AS id FROM oc_attribute WHERE attribute_id IN (${sourceId}, ${targetId})`;
+		SELECT attribute_id AS id FROM ${T.attribute} WHERE attribute_id IN (${sourceId}, ${targetId})`;
 	if (!existing.some(row => toNumber(row.id) === sourceId)) throw new AdminError('Характеристику не знайдено', 404);
 	if (!existing.some(row => toNumber(row.id) === targetId)) throw new AdminError('Характеристику, куди переносити значення, не знайдено');
 
 	const rows = await prisma.$queryRaw<Array<{ productId: number; attributeId: number; languageId: number; text: string }>>`
-		SELECT product_id AS productId, attribute_id AS attributeId, language_id AS languageId, text FROM oc_product_attribute
+		SELECT product_id AS productId, attribute_id AS attributeId, language_id AS languageId, text FROM ${T.product_attribute}
 		WHERE attribute_id IN (${sourceId}, ${targetId})`;
 	const targetTexts = new Map<string, string>();
 	for (const row of rows) if (toNumber(row.attributeId) === targetId) targetTexts.set(`${row.productId}:${row.languageId}`, row.text);
@@ -261,26 +262,30 @@ export const mergeAttribute = async (sourceId: number, body: Record<string, unkn
 		if (toNumber(row.attributeId) !== sourceId) continue;
 		const targetText = targetTexts.get(`${row.productId}:${row.languageId}`);
 		if (targetText === undefined) continue;
-		conflicts.push({ productId: toNumber(row.productId), languageId: toNumber(row.languageId), text: joinValues([...valuesOf(targetText), ...valuesOf(row.text)]) });
+		conflicts.push({
+			productId: toNumber(row.productId),
+			languageId: toNumber(row.languageId),
+			text: joinValues([...valuesOf(targetText), ...valuesOf(row.text)]),
+		});
 	}
 	for (const item of conflicts) {
 		await prisma.$executeRaw`
-			UPDATE oc_product_attribute SET text = ${item.text}
+			UPDATE ${T.product_attribute} SET text = ${item.text}
 			WHERE product_id = ${item.productId} AND attribute_id = ${targetId} AND language_id = ${item.languageId}`;
 		await prisma.$executeRaw`
-			DELETE FROM oc_product_attribute WHERE product_id = ${item.productId} AND attribute_id = ${sourceId} AND language_id = ${item.languageId}`;
+			DELETE FROM ${T.product_attribute} WHERE product_id = ${item.productId} AND attribute_id = ${sourceId} AND language_id = ${item.languageId}`;
 	}
 	// 2. Решта товарів: просто переприв'язуємо рядки до цільової характеристики
-	const moved = await prisma.$executeRaw`UPDATE oc_product_attribute SET attribute_id = ${targetId} WHERE attribute_id = ${sourceId}`;
+	const moved = await prisma.$executeRaw`UPDATE ${T.product_attribute} SET attribute_id = ${targetId} WHERE attribute_id = ${sourceId}`;
 
 	// 3. Налаштування в категоріях і сама характеристика
 	await ensureSiteTables();
 	await prisma.$executeRaw`
-		INSERT IGNORE INTO klip_category_attribute (category_id, attribute_id, show_in_product, is_filter, sort_order)
-		SELECT category_id, ${targetId}, show_in_product, is_filter, sort_order FROM klip_category_attribute WHERE attribute_id = ${sourceId}`;
-	await prisma.$executeRaw`DELETE FROM klip_category_attribute WHERE attribute_id = ${sourceId}`;
-	await prisma.$executeRaw`DELETE FROM oc_attribute WHERE attribute_id = ${sourceId}`;
-	await prisma.$executeRaw`DELETE FROM oc_attribute_description WHERE attribute_id = ${sourceId}`;
+		INSERT IGNORE INTO ${A.category_attribute} (category_id, attribute_id, show_in_product, is_filter, sort_order)
+		SELECT category_id, ${targetId}, show_in_product, is_filter, sort_order FROM ${A.category_attribute} WHERE attribute_id = ${sourceId}`;
+	await prisma.$executeRaw`DELETE FROM ${A.category_attribute} WHERE attribute_id = ${sourceId}`;
+	await prisma.$executeRaw`DELETE FROM ${T.attribute} WHERE attribute_id = ${sourceId}`;
+	await prisma.$executeRaw`DELETE FROM ${T.attribute_description} WHERE attribute_id = ${sourceId}`;
 
 	invalidateCatalog();
 	return { targetId, moved, merged: conflicts.length };
@@ -290,8 +295,8 @@ export const deleteAttributes = async (ids: number[]) => {
 	if (!ids.length) return { deleted: 0 };
 	const used = await prisma.$queryRaw<Array<{ id: number; name: string | null; products: bigint }>>`
 		SELECT pa.attribute_id AS id, ad.name, COUNT(DISTINCT pa.product_id) AS products
-		FROM oc_product_attribute pa
-		LEFT JOIN oc_attribute_description ad ON ad.attribute_id = pa.attribute_id AND ad.language_id = ${LANGUAGE_ID}
+		FROM ${T.product_attribute} pa
+		LEFT JOIN ${T.attribute_description} ad ON ad.attribute_id = pa.attribute_id AND ad.language_id = ${LANGUAGE_ID}
 		WHERE pa.attribute_id IN (${Prisma.join(ids)})
 		GROUP BY pa.attribute_id, ad.name`;
 	if (used.length) {
@@ -307,9 +312,9 @@ export const deleteAttributes = async (ids: number[]) => {
 	}
 	await ensureSiteTables();
 	const list = Prisma.join(ids);
-	await prisma.$executeRaw`DELETE FROM oc_attribute WHERE attribute_id IN (${list})`;
-	await prisma.$executeRaw`DELETE FROM oc_attribute_description WHERE attribute_id IN (${list})`;
-	await prisma.$executeRaw`DELETE FROM klip_category_attribute WHERE attribute_id IN (${list})`;
+	await prisma.$executeRaw`DELETE FROM ${T.attribute} WHERE attribute_id IN (${list})`;
+	await prisma.$executeRaw`DELETE FROM ${T.attribute_description} WHERE attribute_id IN (${list})`;
+	await prisma.$executeRaw`DELETE FROM ${A.category_attribute} WHERE attribute_id IN (${list})`;
 	invalidateCatalog();
 	return { deleted: ids.length };
 };
@@ -319,9 +324,9 @@ export const deleteAttributes = async (ids: number[]) => {
 export const listAttributeGroups = async (): Promise<AdminAttributeGroup[]> => {
 	const rows = await prisma.$queryRaw<Array<{ id: number; name: string | null; sortOrder: number; showOnSite: number; attributeCount: bigint }>>`
 		SELECT ag.attribute_group_id AS id, agd.name, ag.sort_order AS sortOrder, ag.show_on_site AS showOnSite,
-			(SELECT COUNT(*) FROM oc_attribute a WHERE a.attribute_group_id = ag.attribute_group_id) AS attributeCount
-		FROM oc_attribute_group ag
-		LEFT JOIN oc_attribute_group_description agd ON agd.attribute_group_id = ag.attribute_group_id AND agd.language_id = ${LANGUAGE_ID}
+			(SELECT COUNT(*) FROM ${T.attribute} a WHERE a.attribute_group_id = ag.attribute_group_id) AS attributeCount
+		FROM ${T.attribute_group} ag
+		LEFT JOIN ${T.attribute_group_description} agd ON agd.attribute_group_id = ag.attribute_group_id AND agd.language_id = ${LANGUAGE_ID}
 		ORDER BY agd.name`;
 	return rows.map(row => ({
 		id: toNumber(row.id),
@@ -347,19 +352,19 @@ export const saveAttributeGroup = async (id: number | null, body: Record<string,
 	const groupId = await withConnection(async tx => {
 		if (id) {
 			const exists = await tx.$queryRaw<Array<{ id: number }>>`
-				SELECT attribute_group_id AS id FROM oc_attribute_group WHERE attribute_group_id = ${id}`;
+				SELECT attribute_group_id AS id FROM ${T.attribute_group} WHERE attribute_group_id = ${id}`;
 			if (!exists.length) throw new AdminError('Групу не знайдено', 404);
 			await tx.$executeRaw`
-				UPDATE oc_attribute_group SET sort_order = ${sortOrder}, show_on_site = ${showOnSite ? 1 : 0} WHERE attribute_group_id = ${id}`;
+				UPDATE ${T.attribute_group} SET sort_order = ${sortOrder}, show_on_site = ${showOnSite ? 1 : 0} WHERE attribute_group_id = ${id}`;
 			await tx.$executeRaw`
-				INSERT INTO oc_attribute_group_description (attribute_group_id, language_id, name) VALUES (${id}, ${LANGUAGE_ID}, ${name})
+				INSERT INTO ${T.attribute_group_description} (attribute_group_id, language_id, name) VALUES (${id}, ${LANGUAGE_ID}, ${name})
 				ON DUPLICATE KEY UPDATE name = VALUES(name)`;
 			return id;
 		}
-		await tx.$executeRaw`INSERT INTO oc_attribute_group (sort_order, show_on_site) VALUES (${sortOrder}, ${showOnSite ? 1 : 0})`;
+		await tx.$executeRaw`INSERT INTO ${T.attribute_group} (sort_order, show_on_site) VALUES (${sortOrder}, ${showOnSite ? 1 : 0})`;
 		const newId = await lastInsertId(tx);
 		await tx.$executeRaw`
-			INSERT INTO oc_attribute_group_description (attribute_group_id, language_id, name) VALUES (${newId}, ${LANGUAGE_ID}, ${name})`;
+			INSERT INTO ${T.attribute_group_description} (attribute_group_id, language_id, name) VALUES (${newId}, ${LANGUAGE_ID}, ${name})`;
 		return newId;
 	});
 
@@ -372,12 +377,12 @@ export const deleteAttributeGroup = async (id: number) => {
 		throw new AdminError('Цю групу видалити не можна: у неї потрапляють нові характеристики з форми товару');
 	}
 	const [count] = await prisma.$queryRaw<Array<{ total: bigint }>>`
-		SELECT COUNT(*) AS total FROM oc_attribute WHERE attribute_group_id = ${id}`;
+		SELECT COUNT(*) AS total FROM ${T.attribute} WHERE attribute_group_id = ${id}`;
 	if (toNumber(count?.total)) {
 		throw new AdminError(`Не можна видалити: у групі ${toNumber(count.total)} характеристик. Спершу перенесіть або видаліть їх.`, 409);
 	}
-	await prisma.$executeRaw`DELETE FROM oc_attribute_group WHERE attribute_group_id = ${id}`;
-	await prisma.$executeRaw`DELETE FROM oc_attribute_group_description WHERE attribute_group_id = ${id}`;
+	await prisma.$executeRaw`DELETE FROM ${T.attribute_group} WHERE attribute_group_id = ${id}`;
+	await prisma.$executeRaw`DELETE FROM ${T.attribute_group_description} WHERE attribute_group_id = ${id}`;
 	invalidateCatalog();
 	return { ok: true };
 };

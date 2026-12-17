@@ -1,7 +1,7 @@
 /**
- * Синхронізація міст і відділень Нової Пошти з API у власні таблиці klip_np_city / klip_np_warehouse.
+ * Синхронізація міст і відділень Нової Пошти з API у власні таблиці app_np_city / app_np_warehouse.
  * Запускається раз на добу (якщо увімкнено й задано ключ) і кнопкою в адмінці.
- * Поки власні таблиці порожні, сайт читає таблиці модуля OpenCart (oc_novaposhta_*).
+ * Поки власні таблиці порожні, сайт читає таблиці модуля OpenCart (novaposhta_*).
  */
 import { Prisma } from '@prisma/client';
 import prisma from '../../../prisma/lib/prisma';
@@ -10,6 +10,7 @@ import { ensureSiteTables } from '../schema';
 import { npCall } from './novaposhtaApi';
 import { getShippingSettings } from './settings';
 import type { NpSyncStatus } from '@/types/shipping';
+import { A, tableExists, tableName } from '@/server/tables';
 
 const STATUS_KEY = 'np_sync';
 const PAGE_SIZE = 500;
@@ -20,11 +21,15 @@ const MIN_WAREHOUSES = 5000;
 
 type StoredStatus = Omit<NpSyncStatus, 'running' | 'source'>;
 
-const memory = globalThis as unknown as { klipNpSyncRunning?: boolean; klipNpSyncTimer?: NodeJS.Timeout; klipNpOwnTables?: { value: boolean; at: number } };
+const memory = globalThis as unknown as {
+	storeNpSyncRunning?: boolean;
+	storeNpSyncTimer?: NodeJS.Timeout;
+	storeNpOwnTables?: { value: boolean; at: number };
+};
 
 const readStatus = async (): Promise<StoredStatus> => {
 	await ensureSiteTables();
-	const rows = await prisma.$queryRaw<Array<{ value: string }>>`SELECT value FROM klip_setting WHERE name = ${STATUS_KEY}`;
+	const rows = await prisma.$queryRaw<Array<{ value: string }>>`SELECT value FROM ${A.setting} WHERE name = ${STATUS_KEY}`;
 	try {
 		if (rows[0]) return JSON.parse(rows[0].value) as StoredStatus;
 	} catch {
@@ -35,24 +40,24 @@ const readStatus = async (): Promise<StoredStatus> => {
 
 const writeStatus = async (status: StoredStatus) => {
 	await prisma.$executeRaw`
-		INSERT INTO klip_setting (name, value) VALUES (${STATUS_KEY}, ${JSON.stringify(status)})
+		INSERT INTO ${A.setting} (name, value) VALUES (${STATUS_KEY}, ${JSON.stringify(status)})
 		ON DUPLICATE KEY UPDATE value = VALUES(value)`;
 };
 
-/** Чи є дані у власних таблицях (перевірка кешується на хвилину) */
+/** Чи читати власні таблиці: в них є дані або таблиць модуля OpenCart немає (перевірка кешується на хвилину) */
 export const hasOwnNpTables = async () => {
-	const cachedValue = memory.klipNpOwnTables;
+	const cachedValue = memory.storeNpOwnTables;
 	if (cachedValue && Date.now() - cachedValue.at < 60_000) return cachedValue.value;
 	await ensureSiteTables();
-	const rows = await prisma.$queryRaw<Array<{ found: number }>>`SELECT EXISTS(SELECT 1 FROM klip_np_warehouse LIMIT 1) AS found`;
-	const value = Number(rows[0]?.found) === 1;
-	memory.klipNpOwnTables = { value, at: Date.now() };
+	const rows = await prisma.$queryRaw<Array<{ found: number }>>`SELECT EXISTS(SELECT 1 FROM ${A.np_warehouse} LIMIT 1) AS found`;
+	const value = Number(rows[0]?.found) === 1 || !(await tableExists(tableName('novaposhta_departments')));
+	memory.storeNpOwnTables = { value, at: Date.now() };
 	return value;
 };
 
 export const getSyncStatus = async (): Promise<NpSyncStatus> => ({
 	...(await readStatus()),
-	running: Boolean(memory.klipNpSyncRunning),
+	running: Boolean(memory.storeNpSyncRunning),
 	source: (await hasOwnNpTables()) ? 'own' : 'opencart',
 });
 
@@ -100,9 +105,10 @@ const runSync = async (): Promise<StoredStatus> => {
 	const [{ now }] = await prisma.$queryRaw<Array<{ now: Date }>>`SELECT NOW() AS now`;
 	await insertBatches(
 		cities,
-		city => Prisma.sql`(${city.Ref}, ${city.Description.slice(0, 150)}, ${(city.AreaDescription ?? '').slice(0, 100)}, ${(city.SettlementTypeDescription ?? '').slice(0, 60)}, ${now})`,
+		city =>
+			Prisma.sql`(${city.Ref}, ${city.Description.slice(0, 150)}, ${(city.AreaDescription ?? '').slice(0, 100)}, ${(city.SettlementTypeDescription ?? '').slice(0, 60)}, ${now})`,
 		values => prisma.$executeRaw`
-			INSERT INTO klip_np_city (ref, name, area, type, synced_at) VALUES ${values}
+			INSERT INTO ${A.np_city} (ref, name, area, type, synced_at) VALUES ${values}
 			ON DUPLICATE KEY UPDATE name = VALUES(name), area = VALUES(area), type = VALUES(type), synced_at = VALUES(synced_at)`
 	);
 	await insertBatches(
@@ -110,20 +116,20 @@ const runSync = async (): Promise<StoredStatus> => {
 		item =>
 			Prisma.sql`(${item.Ref}, ${item.CityRef}, ${Number.parseInt(item.Number, 10) || 0}, ${item.Description.slice(0, 255)}, ${item.TypeOfWarehouse ?? ''}, ${(item.WarehouseStatus ?? '').slice(0, 30)}, ${now})`,
 		values => prisma.$executeRaw`
-			INSERT INTO klip_np_warehouse (ref, city_ref, number, name, type_ref, status, synced_at) VALUES ${values}
+			INSERT INTO ${A.np_warehouse} (ref, city_ref, number, name, type_ref, status, synced_at) VALUES ${values}
 			ON DUPLICATE KEY UPDATE city_ref = VALUES(city_ref), number = VALUES(number), name = VALUES(name),
 				type_ref = VALUES(type_ref), status = VALUES(status), synced_at = VALUES(synced_at)`
 	);
-	await prisma.$executeRaw`DELETE FROM klip_np_city WHERE synced_at < ${now}`;
-	await prisma.$executeRaw`DELETE FROM klip_np_warehouse WHERE synced_at < ${now}`;
-	memory.klipNpOwnTables = undefined;
+	await prisma.$executeRaw`DELETE FROM ${A.np_city} WHERE synced_at < ${now}`;
+	await prisma.$executeRaw`DELETE FROM ${A.np_warehouse} WHERE synced_at < ${now}`;
+	memory.storeNpOwnTables = undefined;
 	return { lastRunAt: new Date().toISOString(), ok: true, cities: cities.length, warehouses: warehouses.length, error: null };
 };
 
 /** Запуск синхронізації у фоні; повторний запуск, поки триває попередній, ігнорується */
 export const startNpSync = async () => {
-	if (memory.klipNpSyncRunning) return getSyncStatus();
-	memory.klipNpSyncRunning = true;
+	if (memory.storeNpSyncRunning) return getSyncStatus();
+	memory.storeNpSyncRunning = true;
 	runSync()
 		.then(writeStatus)
 		.catch(async error => {
@@ -138,18 +144,18 @@ export const startNpSync = async () => {
 			}).catch(() => undefined);
 		})
 		.finally(() => {
-			memory.klipNpSyncRunning = false;
+			memory.storeNpSyncRunning = false;
 		});
 	return getSyncStatus();
 };
 
 /** Щогодини перевіряє, чи минула доба з останньої синхронізації (викликається при старті сервера) */
 export const scheduleNpSync = () => {
-	if (memory.klipNpSyncTimer) return;
+	if (memory.storeNpSyncTimer) return;
 	const tick = async () => {
 		try {
 			const { novaposhta } = await getShippingSettings();
-			if (!novaposhta.autoSync || memory.klipNpSyncRunning) return;
+			if (!novaposhta.autoSync || memory.storeNpSyncRunning) return;
 			const status = await readStatus();
 			const last = status.lastRunAt ? Date.parse(status.lastRunAt) : 0;
 			// Після помилки — повтор через 3 години, а не через добу
@@ -159,7 +165,7 @@ export const scheduleNpSync = () => {
 			console.error('Nova Poshta sync scheduler:', error);
 		}
 	};
-	memory.klipNpSyncTimer = setInterval(tick, 60 * 60 * 1000);
-	memory.klipNpSyncTimer.unref?.();
+	memory.storeNpSyncTimer = setInterval(tick, 60 * 60 * 1000);
+	memory.storeNpSyncTimer.unref?.();
 	setTimeout(tick, 60_000).unref?.();
 };

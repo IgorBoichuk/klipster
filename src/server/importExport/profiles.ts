@@ -1,4 +1,4 @@
-/** Збережені профілі імпорту й експорту (klip_import_profile): співставлення, джерело, налаштування */
+/** Збережені профілі імпорту й експорту (app_import_profile): співставлення, джерело, налаштування */
 import prisma from '../../../prisma/lib/prisma';
 import { AdminError } from '../adminAuth';
 import { ensureSiteTables } from '../schema';
@@ -19,6 +19,7 @@ import type {
 	SourceSettings,
 	TransformStep,
 } from '@/types/importExport';
+import { A } from '@/server/tables';
 
 export const IMPORT_ENTITIES: ImportEntity[] = [
 	'products',
@@ -314,7 +315,7 @@ const toProfile = (row: ProfileRow): IeProfile | null => {
 export const listProfiles = async (): Promise<IeProfile[]> => {
 	await ensureSiteTables();
 	const rows = await prisma.$queryRaw<ProfileRow[]>`
-		SELECT profile_id AS id, kind, name, settings, updated_at AS updatedAt FROM klip_import_profile ORDER BY name`;
+		SELECT profile_id AS id, kind, name, settings, updated_at AS updatedAt FROM ${A.import_profile} ORDER BY name`;
 	return rows.map(toProfile).filter((profile): profile is IeProfile => profile !== null);
 };
 
@@ -339,20 +340,20 @@ export const saveProfile = async (id: number | null, body: Record<string, unknow
 	const json = JSON.stringify(settings);
 
 	const taken = await prisma.$queryRaw<Array<{ id: number }>>`
-		SELECT profile_id AS id FROM klip_import_profile WHERE kind = ${kind} AND name = ${name} AND profile_id <> ${id ?? 0} LIMIT 1`;
+		SELECT profile_id AS id FROM ${A.import_profile} WHERE kind = ${kind} AND name = ${name} AND profile_id <> ${id ?? 0} LIMIT 1`;
 	if (taken.length) throw new AdminError(`Профіль «${name}» вже є`, 409);
 
 	let profileId = id;
 	if (profileId) {
-		const exists = await prisma.$queryRaw<Array<{ id: number }>>`SELECT profile_id AS id FROM klip_import_profile WHERE profile_id = ${profileId}`;
+		const exists = await prisma.$queryRaw<Array<{ id: number }>>`SELECT profile_id AS id FROM ${A.import_profile} WHERE profile_id = ${profileId}`;
 		if (!exists.length) throw new AdminError('Профіль не знайдено', 404);
 		await prisma.$executeRaw`
-			UPDATE klip_import_profile SET kind = ${kind}, name = ${name}, settings = ${json}, updated_at = NOW() WHERE profile_id = ${profileId}`;
+			UPDATE ${A.import_profile} SET kind = ${kind}, name = ${name}, settings = ${json}, updated_at = NOW() WHERE profile_id = ${profileId}`;
 	} else {
 		await prisma.$executeRaw`
-			INSERT INTO klip_import_profile (kind, name, settings, created_at, updated_at) VALUES (${kind}, ${name}, ${json}, NOW(), NOW())`;
+			INSERT INTO ${A.import_profile} (kind, name, settings, created_at, updated_at) VALUES (${kind}, ${name}, ${json}, NOW(), NOW())`;
 		const [row] = await prisma.$queryRaw<Array<{ id: number }>>`
-			SELECT profile_id AS id FROM klip_import_profile WHERE kind = ${kind} AND name = ${name} LIMIT 1`;
+			SELECT profile_id AS id FROM ${A.import_profile} WHERE kind = ${kind} AND name = ${name} LIMIT 1`;
 		profileId = toNumber(row.id);
 	}
 	return getProfile(profileId);
@@ -360,8 +361,8 @@ export const saveProfile = async (id: number | null, body: Record<string, unknow
 
 export const deleteProfile = async (id: number) => {
 	await ensureSiteTables();
-	const tasks = await prisma.$queryRaw<Array<{ name: string }>>`SELECT name FROM klip_ie_task WHERE profile_id = ${id} LIMIT 1`;
+	const tasks = await prisma.$queryRaw<Array<{ name: string }>>`SELECT name FROM ${A.ie_task} WHERE profile_id = ${id} LIMIT 1`;
 	if (tasks.length) throw new AdminError(`Профіль використовує автозавдання «${tasks[0].name}» — спершу видаліть або змініть його`, 409);
-	await prisma.$executeRaw`DELETE FROM klip_import_profile WHERE profile_id = ${id}`;
+	await prisma.$executeRaw`DELETE FROM ${A.import_profile} WHERE profile_id = ${id}`;
 	return { ok: true };
 };
