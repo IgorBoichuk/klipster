@@ -13,6 +13,7 @@ import { parseBool, type Table, type XmlLayout } from './format';
 import { storeReport } from './report';
 import type { ProgressReporter } from './products';
 import type { ImportIssue, ImportOptions, ImportPreview, ReportRow } from '@/types/importExport';
+import { T } from '@/server/tables';
 
 export type CategoryField =
 	| 'id'
@@ -85,11 +86,11 @@ const loadCategoryStates = async (): Promise<Map<number, CategoryState>> => {
 		>`
 			SELECT c.category_id AS id, c.status, c.sort_order AS sortOrder, c.image, cd.description, cd.meta_title AS metaTitle,
 				cd.meta_description AS metaDescription, cd.meta_h1 AS metaH1, c.noindex,
-				(SELECT COUNT(*) FROM oc_product_to_category pc WHERE pc.category_id = c.category_id) AS products
-			FROM oc_category c
-			LEFT JOIN oc_category_description cd ON cd.category_id = c.category_id AND cd.language_id = ${LANGUAGE_ID}`,
+				(SELECT COUNT(*) FROM ${T.product_to_category} pc WHERE pc.category_id = c.category_id) AS products
+			FROM ${T.category} c
+			LEFT JOIN ${T.category_description} cd ON cd.category_id = c.category_id AND cd.language_id = ${LANGUAGE_ID}`,
 		prisma.$queryRaw<Array<{ query: string; keyword: string }>>`
-			SELECT query, keyword FROM oc_seo_url
+			SELECT query, keyword FROM ${T.seo_url}
 			WHERE store_id = ${STORE_ID} AND language_id = ${LANGUAGE_ID} AND query LIKE 'category_id=%'`,
 	]);
 	const keywordOf = new Map(keywords.map(row => [Number(row.query.slice('category_id='.length)), row.keyword]));

@@ -1,8 +1,9 @@
-/** Файли, завантажені через адмінку (klip_upload). Віддаються за адресою /uploads/<id>/<назва> */
+/** Файли, завантажені через адмінку (app_upload). Віддаються за адресою /uploads/<id>/<назва> */
 import prisma from '../../prisma/lib/prisma';
 import { AdminError } from './adminAuth';
 import { ensureSiteTables } from './schema';
 import { slugify } from './admin/common';
+import { A } from '@/server/tables';
 
 export const MAX_UPLOAD_BYTES = 2 * 1024 * 1024;
 const ALLOWED_TYPES: Record<string, string> = {
@@ -30,7 +31,7 @@ export const saveUpload = async (body: Record<string, unknown>): Promise<{ id: n
 	await ensureSiteTables();
 	const id = await prisma.$transaction(async tx => {
 		await tx.$executeRaw`
-			INSERT INTO klip_upload (name, mime, size, data, created_at) VALUES (${name}, ${mime}, ${data.length}, ${data}, NOW())`;
+			INSERT INTO ${A.upload} (name, mime, size, data, created_at) VALUES (${name}, ${mime}, ${data.length}, ${data}, NOW())`;
 		const [{ id }] = await tx.$queryRaw<Array<{ id: bigint }>>`SELECT LAST_INSERT_ID() AS id`;
 		return Number(id);
 	});
@@ -40,6 +41,6 @@ export const saveUpload = async (body: Record<string, unknown>): Promise<{ id: n
 export const getUpload = async (id: number) => {
 	await ensureSiteTables();
 	const rows = await prisma.$queryRaw<Array<{ name: string; mime: string; data: Uint8Array }>>`
-		SELECT name, mime, data FROM klip_upload WHERE upload_id = ${id}`;
+		SELECT name, mime, data FROM ${A.upload} WHERE upload_id = ${id}`;
 	return rows[0] ?? null;
 };

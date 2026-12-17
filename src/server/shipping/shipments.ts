@@ -8,10 +8,11 @@ import { getShippingSettings } from './settings';
 import { createNpDocument, deleteNpDocument, fetchNpPrintForm } from './novaposhtaApi';
 import { createShipment as createUpShipment, deleteShipment as deleteUpShipment, fetchSticker } from './ukrposhtaApi';
 import type { OrderShipment, Payer, ShipmentParams } from '@/types/shipping';
+import { T, A } from '@/server/tables';
 
 // Захист від подвійного натискання: одна ЕН на замовлення одночасно
-const locks = globalThis as unknown as { klipShipmentLocks?: Set<number> };
-const inProgress = (locks.klipShipmentLocks ??= new Set<number>());
+const locks = globalThis as unknown as { storeShipmentLocks?: Set<number> };
+const inProgress = (locks.storeShipmentLocks ??= new Set<number>());
 
 const num = (value: unknown, field: string, min: number, max: number) => {
 	const parsed = Number(String(value ?? '').replace(',', '.'));
@@ -63,7 +64,8 @@ export const createOrderShipment = async (orderId: number, body: Record<string, 
 
 		let created: { number: string; ref: string; cost: number | null };
 		if (delivery.carrier === 'novaposhta') {
-			if (delivery.service === 'warehouse' && (!delivery.cityRef || !delivery.warehouseRef)) throw new AdminError('У замовленні немає відділення Нової Пошти');
+			if (delivery.service === 'warehouse' && (!delivery.cityRef || !delivery.warehouseRef))
+				throw new AdminError('У замовленні немає відділення Нової Пошти');
 			if (delivery.service === 'courier' && !delivery.cityName) throw new AdminError('У замовленні немає міста доставки');
 			created = await createNpDocument(
 				settings.novaposhta,
@@ -85,16 +87,20 @@ export const createOrderShipment = async (orderId: number, body: Record<string, 
 		} else {
 			const postcode = params.postcode || delivery.postcode;
 			if (!/^\d{5}$/.test(postcode)) throw new AdminError('Вкажіть індекс відділення Укрпошти (5 цифр)');
-			created = await createUpShipment(settings.ukrposhta, { firstName, lastName, middleName: params.middleName ?? '', phone, postcode, city: delivery.cityName }, params);
+			created = await createUpShipment(
+				settings.ukrposhta,
+				{ firstName, lastName, middleName: params.middleName ?? '', phone, postcode, city: delivery.cityName },
+				params
+			);
 		}
 
 		await prisma.$executeRaw`
-			INSERT INTO klip_order_shipment (order_id, carrier, number, ref, cost, created_at, created_by)
+			INSERT INTO ${A.order_shipment} (order_id, carrier, number, ref, cost, created_at, created_by)
 			VALUES (${orderId}, ${delivery.carrier}, ${created.number}, ${created.ref}, ${created.cost}, NOW(), ${user})`;
 		// Номер ЕН Нової Пошти — і в поля модуля OpenCart, щоб він бачив накладну
 		if (delivery.carrier === 'novaposhta') {
 			await prisma.$executeRaw`
-				UPDATE oc_order SET novaposhta_cn_number = ${created.number}, novaposhta_cn_ref = ${created.ref}, date_modified = NOW()
+				UPDATE ${T.order} SET novaposhta_cn_number = ${created.number}, novaposhta_cn_ref = ${created.ref}, date_modified = NOW()
 				WHERE order_id = ${orderId}`;
 		}
 		const carrierName = delivery.carrier === 'novaposhta' ? 'Нова Пошта' : 'Укрпошта';
@@ -111,15 +117,15 @@ export const deleteOrderShipment = async (orderId: number) => {
 	const settings = await getShippingSettings();
 	if (shipment.carrier === 'novaposhta') await deleteNpDocument(settings.novaposhta.apiKey, shipment.ref);
 	else await deleteUpShipment(settings.ukrposhta, shipment.ref);
-	await prisma.$executeRaw`DELETE FROM klip_order_shipment WHERE order_id = ${orderId}`;
-	await prisma.$executeRaw`DELETE FROM klip_shipment_tracking WHERE order_id = ${orderId}`;
+	await prisma.$executeRaw`DELETE FROM ${A.order_shipment} WHERE order_id = ${orderId}`;
+	await prisma.$executeRaw`DELETE FROM ${A.shipment_tracking} WHERE order_id = ${orderId}`;
 	// ЕН видалено до передачі перевізнику — замовлення повертається у «Прийнято»
 	const ids = await getOrderStatusIds();
-	const [order] = await prisma.$queryRaw<Array<{ statusId: number }>>`SELECT order_status_id AS statusId FROM oc_order WHERE order_id = ${orderId}`;
+	const [order] = await prisma.$queryRaw<Array<{ statusId: number }>>`SELECT order_status_id AS statusId FROM ${T.order} WHERE order_id = ${orderId}`;
 	if (order && Number(order.statusId) === ids.awaitingPickup) await setOrderStatus(orderId, ids.accepted, `ЕН № ${shipment.number} видалено`);
 	if (shipment.carrier === 'novaposhta') {
 		await prisma.$executeRaw`
-			UPDATE oc_order SET novaposhta_cn_number = '', novaposhta_cn_ref = '' WHERE order_id = ${orderId} AND novaposhta_cn_ref = ${shipment.ref}`;
+			UPDATE ${T.order} SET novaposhta_cn_number = '', novaposhta_cn_ref = '' WHERE order_id = ${orderId} AND novaposhta_cn_ref = ${shipment.ref}`;
 	}
 };
 
@@ -128,6 +134,9 @@ export const getShipmentLabel = async (orderId: number, kind: 'document' | 'mark
 	const shipment = await loadShipment(orderId);
 	if (!shipment) throw new AdminError('Для замовлення немає ЕН', 404);
 	const settings = await getShippingSettings();
-	const data = shipment.carrier === 'novaposhta' ? await fetchNpPrintForm(settings.novaposhta.apiKey, shipment.ref, kind) : await fetchSticker(settings.ukrposhta, shipment.ref);
+	const data =
+		shipment.carrier === 'novaposhta'
+			? await fetchNpPrintForm(settings.novaposhta.apiKey, shipment.ref, kind)
+			: await fetchSticker(settings.ukrposhta, shipment.ref);
 	return { data, fileName: `${shipment.carrier === 'novaposhta' ? 'EN' : 'UP'}-${shipment.number}.pdf` };
 };

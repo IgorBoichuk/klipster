@@ -233,21 +233,6 @@ const AdminSettings = () => {
 					</Field>
 				</div>
 			</Card>
-
-			<Card title='Перенесення зі старого магазину'>
-				<div className='grid gap-3 md:grid-cols-2'>
-					{text('imageBaseUrl', 'Папка фото старого магазину', {
-						placeholder: 'https://old-shop.com/image/',
-						hint: 'Звідки брати фото товарів, імпортованих зі старого OpenCart (шляхи на кшталт catalog/…). Порожньо — папка /image/ цього сайту',
-						maxLength: 300,
-					})}
-					{text('oldShopDomains', 'Домени старого магазину', {
-						placeholder: 'old-shop.com, www.old-shop.com',
-						hint: 'Посилання на ці домени в описах товарів ведуть на відповідні сторінки цього сайту. Кілька — через кому',
-						maxLength: 500,
-					})}
-				</div>
-			</Card>
 		</form>
 	);
 };

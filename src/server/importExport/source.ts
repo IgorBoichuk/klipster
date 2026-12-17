@@ -30,6 +30,7 @@ import type {
 	TargetOption,
 	TransformStep,
 } from '@/types/importExport';
+import { T } from '@/server/tables';
 
 export const MAX_SOURCE_BYTES = 120 * 1024 * 1024;
 const MAX_ROWS = 100_000;
@@ -61,8 +62,8 @@ interface StoredSource {
 
 const TTL = 2 * 60 * 60 * 1000;
 const MAX_STORED = 4;
-const store = globalThis as unknown as { klipImportSources?: Map<string, StoredSource> };
-const sources = (store.klipImportSources ??= new Map());
+const store = globalThis as unknown as { storeImportSources?: Map<string, StoredSource> };
+const sources = (store.storeImportSources ??= new Map());
 
 const remember = (source: StoredSource) => {
 	const now = Date.now();
@@ -486,9 +487,9 @@ interface AttributeRef {
 const loadAttributes = async (): Promise<AttributeRef[]> => {
 	const rows = await prisma.$queryRaw<Array<{ id: number; name: string | null; groupName: string | null }>>`
 		SELECT a.attribute_id AS id, ad.name, agd.name AS groupName
-		FROM oc_attribute a
-		LEFT JOIN oc_attribute_description ad ON ad.attribute_id = a.attribute_id AND ad.language_id = ${LANGUAGE_ID}
-		LEFT JOIN oc_attribute_group_description agd ON agd.attribute_group_id = a.attribute_group_id AND agd.language_id = ${LANGUAGE_ID}`;
+		FROM ${T.attribute} a
+		LEFT JOIN ${T.attribute_description} ad ON ad.attribute_id = a.attribute_id AND ad.language_id = ${LANGUAGE_ID}
+		LEFT JOIN ${T.attribute_group_description} agd ON agd.attribute_group_id = a.attribute_group_id AND agd.language_id = ${LANGUAGE_ID}`;
 	return rows
 		.map(row => ({ id: toNumber(row.id), name: decodeText(row.name ?? '') || `Характеристика ${row.id}`, group: decodeText(row.groupName ?? '') }))
 		.sort((a, b) => a.name.localeCompare(b.name, 'uk'));

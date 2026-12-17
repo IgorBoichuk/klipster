@@ -1,6 +1,7 @@
 import { Prisma } from '@prisma/client';
 import prisma from '../../../prisma/lib/prisma';
 import { AdminError } from '../adminAuth';
+import { T } from '@/server/tables';
 
 export const LANGUAGE_ID = 1;
 export const STORE_ID = 0;
@@ -58,9 +59,43 @@ export const escapeLike = (text: string) => text.replace(/[\\%_]/g, char => `\\$
 // ---------- SEO-адреси ----------
 
 const TRANSLIT: Record<string, string> = {
-	а: 'a', б: 'b', в: 'v', г: 'h', ґ: 'g', д: 'd', е: 'e', є: 'ye', ж: 'zh', з: 'z', и: 'y', і: 'i', ї: 'yi', й: 'y',
-	к: 'k', л: 'l', м: 'm', н: 'n', о: 'o', п: 'p', р: 'r', с: 's', т: 't', у: 'u', ф: 'f', х: 'kh', ц: 'ts', ч: 'ch',
-	ш: 'sh', щ: 'shch', ь: '', ю: 'yu', я: 'ya', ы: 'y', э: 'e', ё: 'yo', ъ: '',
+	а: 'a',
+	б: 'b',
+	в: 'v',
+	г: 'h',
+	ґ: 'g',
+	д: 'd',
+	е: 'e',
+	є: 'ye',
+	ж: 'zh',
+	з: 'z',
+	и: 'y',
+	і: 'i',
+	ї: 'yi',
+	й: 'y',
+	к: 'k',
+	л: 'l',
+	м: 'm',
+	н: 'n',
+	о: 'o',
+	п: 'p',
+	р: 'r',
+	с: 's',
+	т: 't',
+	у: 'u',
+	ф: 'f',
+	х: 'kh',
+	ц: 'ts',
+	ч: 'ch',
+	ш: 'sh',
+	щ: 'shch',
+	ь: '',
+	ю: 'yu',
+	я: 'ya',
+	ы: 'y',
+	э: 'e',
+	ё: 'yo',
+	ъ: '',
 };
 
 /** «Кліпса кріплення 10 мм» → «klipsa-kriplennya-10-mm» */
@@ -79,7 +114,7 @@ export const KEYWORD_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 
 export const getKeyword = async (query: string): Promise<string> => {
 	const rows = await prisma.$queryRaw<Array<{ keyword: string }>>`
-		SELECT keyword FROM oc_seo_url
+		SELECT keyword FROM ${T.seo_url}
 		WHERE query = ${query} AND store_id = ${STORE_ID} AND language_id = ${LANGUAGE_ID} LIMIT 1`;
 	return rows[0]?.keyword ?? '';
 };
@@ -90,12 +125,12 @@ export const setKeyword = async (db: Tx | typeof prisma, query: string, keyword:
 		throw new AdminError('SEO-адреса може містити лише латинські літери, цифри й дефіси');
 	}
 	const taken = await db.$queryRaw<Array<{ query: string }>>`
-		SELECT query FROM oc_seo_url WHERE keyword = ${keyword} AND query <> ${query} LIMIT 1`;
+		SELECT query FROM ${T.seo_url} WHERE keyword = ${keyword} AND query <> ${query} LIMIT 1`;
 	if (taken.length) throw new AdminError(`SEO-адреса «${keyword}» вже зайнята (${taken[0].query})`);
 
-	await db.$executeRaw`DELETE FROM oc_seo_url WHERE query = ${query}`;
+	await db.$executeRaw`DELETE FROM ${T.seo_url} WHERE query = ${query}`;
 	await db.$executeRaw`
-		INSERT INTO oc_seo_url (store_id, language_id, query, keyword)
+		INSERT INTO ${T.seo_url} (store_id, language_id, query, keyword)
 		VALUES (${STORE_ID}, ${LANGUAGE_ID}, ${query}, ${keyword})`;
 };
 
@@ -105,8 +140,7 @@ export const lastInsertId = async (tx: Tx) => {
 };
 
 /** Пінить одне з'єднання (потрібно для LAST_INSERT_ID). Таблиці MyISAM, тож це не транзакція */
-export const withConnection = <T>(work: (tx: Tx) => Promise<T>) =>
-	prisma.$transaction(work, { timeout: 60_000, maxWait: 10_000 });
+export const withConnection = <T>(work: (tx: Tx) => Promise<T>) => prisma.$transaction(work, { timeout: 60_000, maxWait: 10_000 });
 
 /** id з адреси API: /api/admin/products/<id> */
 export const routeId = (value: string | string[] | undefined, what: string): number => {
@@ -120,7 +154,7 @@ export const routeId = (value: string | string[] | undefined, what: string): num
 export const uniqueKeyword = async (base: string): Promise<string> => {
 	const root = base || 'item';
 	const rows = await prisma.$queryRaw<Array<{ keyword: string }>>`
-		SELECT keyword FROM oc_seo_url WHERE keyword = ${root} OR keyword LIKE ${`${escapeLike(root)}-%`}`;
+		SELECT keyword FROM ${T.seo_url} WHERE keyword = ${root} OR keyword LIKE ${`${escapeLike(root)}-%`}`;
 	const taken = new Set(rows.map(row => row.keyword));
 	if (!taken.has(root)) return root;
 	for (let index = 2; ; index++) if (!taken.has(`${root}-${index}`)) return `${root}-${index}`;

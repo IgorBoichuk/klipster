@@ -1,4 +1,6 @@
 import type { Metadata } from 'next';
+import { headers } from 'next/headers';
+import { redirect } from 'next/navigation';
 import { Lora } from 'next/font/google';
 import './globals.css';
 import { Header } from '@/shared/components/Header';
@@ -12,6 +14,7 @@ import { ReviewedGoods } from '@/shared/ReviewedGoods';
 import { SiteFrame } from '@/shared/SiteFrame';
 import { getBaseUrl, getSiteSettings } from '@/server/siteSettings';
 import { getMenu } from '@/server/pages';
+import { isInstalled } from '@/server/config';
 
 // Усі сторінки беруть дані з бази (налаштування, каталог) — рендеримо на кожен запит
 export const dynamic = 'force-dynamic';
@@ -23,6 +26,7 @@ const lora = Lora({
 });
 
 export async function generateMetadata(): Promise<Metadata> {
+	if (!isInstalled()) return { title: 'Установка магазину', robots: { index: false } };
 	const [settings, baseUrl] = await Promise.all([getSiteSettings(), getBaseUrl()]);
 	return {
 		metadataBase: new URL(baseUrl),
@@ -48,6 +52,16 @@ export default async function RootLayout({
 }: Readonly<{
 	children: React.ReactNode;
 }>) {
+	// Магазин ще не встановлено — лише майстер установки
+	if (!isInstalled()) {
+		if (!(await headers()).get('x-pathname')?.startsWith('/install')) redirect('/install');
+		return (
+			<html lang='uk' className={lora.variable}>
+				<body className='font-sans min-h-screen bg-slate-100'>{children}</body>
+			</html>
+		);
+	}
+
 	const [settings, menu, shipping, payments] = await Promise.all([getSiteSettings(), getMenu(), getPublicShipping(), getPublicPayments()]);
 
 	return (

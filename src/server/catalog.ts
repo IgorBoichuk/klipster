@@ -1,12 +1,12 @@
 /**
- * Каталог із бази OpenCart (myparts) для вітрини. Лише читання.
+ * Каталог магазину для вітрини. Лише читання.
  *
  * Дерево категорій і легкий індекс товарів (категорії, атрибути для фільтрів, текст для пошуку)
  * завантажуються одним махом і кешуються на CACHE_TTL. Фільтрація, підрахунок значень фільтрів
  * і пошук відбуваються в пам'яті, а з бази дочитуються тільки товари поточної сторінки.
  *
  * Які характеристики показувати в товарі і які з них фільтри, задається в адмінці для категорії
- * (таблиця klip_category_attribute). Категорія без власних налаштувань бере їх у найближчого батька,
+ * (таблиця app_category_attribute). Категорія без власних налаштувань бере їх у найближчого батька,
  * а якщо їх немає ніде — показуються всі характеристики, крім технічних, і основні фільтри.
  */
 import { Prisma } from '@prisma/client';
@@ -29,6 +29,7 @@ import type {
 	ProductsPage,
 	ProductSummary,
 } from '@/types';
+import { T, A } from '@/server/tables';
 
 const LANGUAGE_ID = 1; // Українська — єдина мова в магазині
 const STORE_ID = 0;
@@ -119,16 +120,16 @@ const getCategoryTree = cachedIn('catalog', async (): Promise<CategoryTree> => {
 		>`
 			SELECT c.category_id AS id, c.parent_id AS parentId, c.sort_order AS sortOrder, c.image, cd.name, su.keyword AS slug,
 				cd.description, cd.meta_title AS metaTitle, cd.meta_description AS metaDescription, cd.meta_h1 AS metaH1, c.noindex
-			FROM oc_category c
-			JOIN oc_category_description cd ON cd.category_id = c.category_id AND cd.language_id = ${LANGUAGE_ID}
-			JOIN oc_category_to_store cs ON cs.category_id = c.category_id AND cs.store_id = ${STORE_ID}
-			LEFT JOIN oc_seo_url su ON su.query = CONCAT('category_id=', c.category_id)
+			FROM ${T.category} c
+			JOIN ${T.category_description} cd ON cd.category_id = c.category_id AND cd.language_id = ${LANGUAGE_ID}
+			JOIN ${T.category_to_store} cs ON cs.category_id = c.category_id AND cs.store_id = ${STORE_ID}
+			LEFT JOIN ${T.seo_url} su ON su.query = CONCAT('category_id=', c.category_id)
 				AND su.store_id = ${STORE_ID} AND su.language_id = ${LANGUAGE_ID}
 			WHERE c.status = 1`,
 		prisma.$queryRaw<Array<{ categoryId: number; total: bigint }>>`
 			SELECT pc.category_id AS categoryId, COUNT(*) AS total
-			FROM oc_product_to_category pc
-			JOIN oc_product p ON p.product_id = pc.product_id AND p.status = 1
+			FROM ${T.product_to_category} pc
+			JOIN ${T.product} p ON p.product_id = pc.product_id AND p.status = 1
 			GROUP BY pc.category_id`,
 	]);
 
@@ -218,7 +219,7 @@ interface CategoryAttributeSetting {
 
 interface AttributeMeta {
 	names: Map<number, string>;
-	hidden: Set<number>; // характеристики з груп, вимкнених для сайту (oc_attribute_group.show_on_site = 0)
+	hidden: Set<number>; // характеристики з груп, вимкнених для сайту (attribute_group.show_on_site = 0)
 	settings: Map<number, Map<number, CategoryAttributeSetting>>; // category_id → attribute_id → налаштування
 }
 
@@ -233,13 +234,13 @@ const loadAttributeMeta = async (): Promise<AttributeMeta> => {
 	const [attributes, rows] = await Promise.all([
 		prisma.$queryRaw<Array<{ id: number; shown: number; name: string }>>`
 			SELECT a.attribute_id AS id, IFNULL(ag.show_on_site, 1) AS shown, ad.name
-			FROM oc_attribute a
-			JOIN oc_attribute_description ad ON ad.attribute_id = a.attribute_id AND ad.language_id = ${LANGUAGE_ID}
-			LEFT JOIN oc_attribute_group ag ON ag.attribute_group_id = a.attribute_group_id`,
+			FROM ${T.attribute} a
+			JOIN ${T.attribute_description} ad ON ad.attribute_id = a.attribute_id AND ad.language_id = ${LANGUAGE_ID}
+			LEFT JOIN ${T.attribute_group} ag ON ag.attribute_group_id = a.attribute_group_id`,
 		prisma.$queryRaw<Array<{ categoryId: number; attributeId: number; isShown: number; isFilter: number; sortOrder: number }>>`
 			SELECT category_id AS categoryId, attribute_id AS attributeId, show_in_product AS isShown,
 				is_filter AS isFilter, sort_order AS sortOrder
-			FROM klip_category_attribute`,
+			FROM ${A.category_attribute}`,
 	]);
 
 	const settings = new Map<number, Map<number, CategoryAttributeSetting>>();
@@ -309,15 +310,15 @@ const getProductIndex = cachedIn('catalog', async (): Promise<ProductIndex> => {
 		prisma.$queryRaw<Array<{ id: number; sku: string; model: string; quantity: number; stockStatusId: number; sortOrder: number; name: string }>>`
 			SELECT p.product_id AS id, p.sku, p.model, p.quantity, p.stock_status_id AS stockStatusId,
 				p.sort_order AS sortOrder, pd.name
-			FROM oc_product p
-			JOIN oc_product_description pd ON pd.product_id = p.product_id AND pd.language_id = ${LANGUAGE_ID}
-			JOIN oc_product_to_store ps ON ps.product_id = p.product_id AND ps.store_id = ${STORE_ID}
+			FROM ${T.product} p
+			JOIN ${T.product_description} pd ON pd.product_id = p.product_id AND pd.language_id = ${LANGUAGE_ID}
+			JOIN ${T.product_to_store} ps ON ps.product_id = p.product_id AND ps.store_id = ${STORE_ID}
 			WHERE p.status = 1`,
 		prisma.$queryRaw<Array<{ productId: number; categoryId: number; main: number | boolean }>>`
-			SELECT product_id AS productId, category_id AS categoryId, main_category AS main FROM oc_product_to_category`,
+			SELECT product_id AS productId, category_id AS categoryId, main_category AS main FROM ${T.product_to_category}`,
 		prisma.$queryRaw<Array<{ productId: number; attributeId: number; text: string }>>`
 			SELECT product_id AS productId, attribute_id AS attributeId, text
-			FROM oc_product_attribute
+			FROM ${T.product_attribute}
 			WHERE language_id = ${LANGUAGE_ID} AND attribute_id IN (${Prisma.join([...filterAttributeIds])})`,
 	]);
 
@@ -437,12 +438,12 @@ const loadSummaries = async (ids: number[]): Promise<ProductSummary[]> => {
 		prisma.$queryRaw<ProductRow[]>`
 			SELECT p.product_id AS id, p.sku, p.price, p.quantity, p.image, p.stock_status_id AS stockStatusId,
 				pd.name, ss.name AS stockStatus, su.keyword, m.name AS manufacturer, ks.image_alt AS imageAlt
-			FROM oc_product p
-			JOIN oc_product_description pd ON pd.product_id = p.product_id AND pd.language_id = ${LANGUAGE_ID}
-			LEFT JOIN oc_stock_status ss ON ss.stock_status_id = p.stock_status_id AND ss.language_id = ${LANGUAGE_ID}
-			LEFT JOIN oc_manufacturer m ON m.manufacturer_id = p.manufacturer_id
-			LEFT JOIN klip_product_seo ks ON ks.product_id = p.product_id
-			LEFT JOIN oc_seo_url su ON su.query = CONCAT('product_id=', p.product_id)
+			FROM ${T.product} p
+			JOIN ${T.product_description} pd ON pd.product_id = p.product_id AND pd.language_id = ${LANGUAGE_ID}
+			LEFT JOIN ${T.stock_status} ss ON ss.stock_status_id = p.stock_status_id AND ss.language_id = ${LANGUAGE_ID}
+			LEFT JOIN ${T.manufacturer} m ON m.manufacturer_id = p.manufacturer_id
+			LEFT JOIN ${A.product_seo} ks ON ks.product_id = p.product_id
+			LEFT JOIN ${T.seo_url} su ON su.query = CONCAT('product_id=', p.product_id)
 				AND su.store_id = ${STORE_ID} AND su.language_id = ${LANGUAGE_ID}
 			WHERE p.product_id IN (${Prisma.join(ids)})`,
 	]);
@@ -605,8 +606,8 @@ export const searchProducts = async (query: string, page: number, pageSize: numb
 export const getRecommendedProducts = async (limit: number): Promise<ProductSummary[]> => {
 	const rows = await prisma.$queryRaw<Array<{ id: number }>>`
 		SELECT p.product_id AS id
-		FROM oc_product p
-		JOIN oc_product_to_store ps ON ps.product_id = p.product_id AND ps.store_id = ${STORE_ID}
+		FROM ${T.product} p
+		JOIN ${T.product_to_store} ps ON ps.product_id = p.product_id AND ps.store_id = ${STORE_ID}
 		WHERE p.status = 1 AND p.quantity > 0 AND p.price > 0 AND p.image <> ''
 		ORDER BY p.viewed DESC, p.date_added DESC
 		LIMIT ${limit}`;
@@ -625,22 +626,22 @@ export const getProduct = async (id: number): Promise<ProductDetails | null> => 
 			SELECT p.product_id AS id, p.sku, p.model, p.price, p.quantity, p.image, p.stock_status_id AS stockStatusId,
 				pd.name, pd.description, ss.name AS stockStatus, su.keyword, m.name AS manufacturer, ks.image_alt AS imageAlt,
 				pd.meta_title AS metaTitle, pd.meta_description AS metaDescription, pd.meta_h1 AS metaH1, p.noindex
-			FROM oc_product p
-			JOIN oc_product_description pd ON pd.product_id = p.product_id AND pd.language_id = ${LANGUAGE_ID}
-			LEFT JOIN oc_stock_status ss ON ss.stock_status_id = p.stock_status_id AND ss.language_id = ${LANGUAGE_ID}
-			LEFT JOIN oc_manufacturer m ON m.manufacturer_id = p.manufacturer_id
-			LEFT JOIN klip_product_seo ks ON ks.product_id = p.product_id
-			LEFT JOIN oc_seo_url su ON su.query = CONCAT('product_id=', p.product_id)
+			FROM ${T.product} p
+			JOIN ${T.product_description} pd ON pd.product_id = p.product_id AND pd.language_id = ${LANGUAGE_ID}
+			LEFT JOIN ${T.stock_status} ss ON ss.stock_status_id = p.stock_status_id AND ss.language_id = ${LANGUAGE_ID}
+			LEFT JOIN ${T.manufacturer} m ON m.manufacturer_id = p.manufacturer_id
+			LEFT JOIN ${A.product_seo} ks ON ks.product_id = p.product_id
+			LEFT JOIN ${T.seo_url} su ON su.query = CONCAT('product_id=', p.product_id)
 				AND su.store_id = ${STORE_ID} AND su.language_id = ${LANGUAGE_ID}
 			WHERE p.product_id = ${id} AND p.status = 1`,
 		prisma.$queryRaw<Array<{ image: string | null }>>`
-			SELECT image FROM oc_product_image WHERE product_id = ${id} ORDER BY sort_order, product_image_id`,
+			SELECT image FROM ${T.product_image} WHERE product_id = ${id} ORDER BY sort_order, product_image_id`,
 		prisma.$queryRaw<Array<{ attributeId: number; name: string; text: string }>>`
 			SELECT pa.attribute_id AS attributeId, ad.name, pa.text
-			FROM oc_product_attribute pa
-			JOIN oc_attribute a ON a.attribute_id = pa.attribute_id
-			JOIN oc_attribute_description ad ON ad.attribute_id = pa.attribute_id AND ad.language_id = ${LANGUAGE_ID}
-			LEFT JOIN oc_attribute_group ag ON ag.attribute_group_id = a.attribute_group_id
+			FROM ${T.product_attribute} pa
+			JOIN ${T.attribute} a ON a.attribute_id = pa.attribute_id
+			JOIN ${T.attribute_description} ad ON ad.attribute_id = pa.attribute_id AND ad.language_id = ${LANGUAGE_ID}
+			LEFT JOIN ${T.attribute_group} ag ON ag.attribute_group_id = a.attribute_group_id
 			WHERE pa.product_id = ${id} AND pa.language_id = ${LANGUAGE_ID}
 			ORDER BY ag.sort_order, a.sort_order, ad.name`,
 	]);
@@ -701,8 +702,8 @@ export const getSitemapEntries = async (): Promise<{ categories: SitemapEntry[];
 		prisma.$queryRaw<Array<{ id: number; keyword: string | null; noindex: number; modified: string | null }>>`
 			SELECT p.product_id AS id, su.keyword, p.noindex,
 				IF(p.date_modified > '1971-01-01', DATE_FORMAT(p.date_modified, '%Y-%m-%d'), NULL) AS modified
-			FROM oc_product p
-			LEFT JOIN oc_seo_url su ON su.query = CONCAT('product_id=', p.product_id)
+			FROM ${T.product} p
+			LEFT JOIN ${T.seo_url} su ON su.query = CONCAT('product_id=', p.product_id)
 				AND su.store_id = ${STORE_ID} AND su.language_id = ${LANGUAGE_ID}
 			WHERE p.status = 1`,
 	]);
@@ -729,7 +730,7 @@ export const resolveLegacyUrl = async (segments: string[], query: Record<string,
 	const forProduct = async (id: number) => {
 		if (!index.byId.has(id)) return null;
 		const rows = await prisma.$queryRaw<Array<{ keyword: string }>>`
-			SELECT keyword FROM oc_seo_url WHERE query = ${`product_id=${id}`} AND store_id = ${STORE_ID} LIMIT 1`;
+			SELECT keyword FROM ${T.seo_url} WHERE query = ${`product_id=${id}`} AND store_id = ${STORE_ID} LIMIT 1`;
 		return productUrlOf(tree, index, id, rows[0]?.keyword ?? null);
 	};
 	const forCategory = (id: number) => {
@@ -749,7 +750,7 @@ export const resolveLegacyUrl = async (segments: string[], query: Record<string,
 	const keyword = segments.at(-1);
 	if (!keyword) return null;
 	const rows = await prisma.$queryRaw<Array<{ query: string }>>`
-		SELECT query FROM oc_seo_url WHERE keyword = ${keyword} AND store_id = ${STORE_ID} LIMIT 1`;
+		SELECT query FROM ${T.seo_url} WHERE keyword = ${keyword} AND store_id = ${STORE_ID} LIMIT 1`;
 	const target = rows[0]?.query ?? '';
 	const [type, rawId] = target.split('=');
 	if (type === 'product_id') return forProduct(Number(rawId));

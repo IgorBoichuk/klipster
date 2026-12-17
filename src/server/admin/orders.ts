@@ -1,4 +1,4 @@
-/** Замовлення для адмінки: список і картка (oc_order + доставка й ЕН з таблиць klip_) */
+/** Замовлення для адмінки: список і картка (order + доставка й ЕН з таблиць app_) */
 import { Prisma } from '@prisma/client';
 import prisma from '../../../prisma/lib/prisma';
 import { AdminError } from '../adminAuth';
@@ -16,6 +16,8 @@ import { PAYMENT_STATUSES } from '@/shared/paymentLabels';
 import type { OrderDetails, OrderFilter, OrderList } from '@/types/orders';
 import type { PaymentStatus } from '@/types/payments';
 import type { Carrier, OrderDelivery, OrderShipment, ShipmentParams } from '@/types/shipping';
+import { T, A } from '@/server/tables';
+import { requireConfig } from '@/server/config';
 
 const PAGE_SIZE = 30;
 
@@ -26,9 +28,9 @@ const carrierOf = (shippingCode: string): Carrier | null =>
 const CARRIER_SQL = Prisma.sql`COALESCE(d.carrier, CASE WHEN o.shipping_code LIKE 'novaposhta%' THEN 'novaposhta' WHEN o.shipping_code LIKE 'ukrposhta%' THEN 'ukrposhta' ELSE '' END)`;
 
 const ORDER_JOINS = Prisma.sql`
-	LEFT JOIN klip_order_delivery d ON d.order_id = o.order_id
-	LEFT JOIN klip_order_shipment s ON s.order_id = o.order_id
-	LEFT JOIN klip_order_payment pay ON pay.order_id = o.order_id`;
+	LEFT JOIN ${A.order_delivery} d ON d.order_id = o.order_id
+	LEFT JOIN ${A.order_shipment} s ON s.order_id = o.order_id
+	LEFT JOIN ${A.order_payment} pay ON pay.order_id = o.order_id`;
 
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 
@@ -79,13 +81,18 @@ const orderWhere = (filter: OrderFilter) => {
 export const listOrderIds = async (filter: OrderFilter): Promise<number[]> => {
 	await ensureSiteTables();
 	const rows = await prisma.$queryRaw<Array<{ id: number }>>`
-		SELECT o.order_id AS id FROM oc_order o ${ORDER_JOINS} WHERE ${orderWhere(filter)} ORDER BY o.order_id DESC LIMIT 100000`;
+		SELECT o.order_id AS id FROM ${T.order} o ${ORDER_JOINS} WHERE ${orderWhere(filter)} ORDER BY o.order_id DESC LIMIT 100000`;
 	return rows.map(row => toNumber(row.id));
 };
 
-// Таблиці з даними замовлення: OpenCart (які є в цій базі) і власні klip_
-const ORDER_TABLE_PATTERN =
-	/^(oc_order(_[a-z_]+)?|oc_customer_transaction|oc_customer_reward|oc_coupon_history|oc_voucher_history|oc_oct_review_reminder|klip_order_[a-z_]+|klip_shipment_tracking)$/;
+// Таблиці з даними замовлення (назви без приставки): магазину (які є в цій базі) і службові
+const SHOP_ORDER_TABLES = /^(order(_[a-z_]+)?|customer_transaction|customer_reward|coupon_history|voucher_history|oct_review_reminder)$/;
+const APP_ORDER_TABLES = /^(order_[a-z_]+|shipment_tracking)$/;
+
+const isOrderTable = (name: string, prefix: string, appPrefix: string) =>
+	name.startsWith(appPrefix)
+		? APP_ORDER_TABLES.test(name.slice(appPrefix.length))
+		: name.startsWith(prefix) && SHOP_ORDER_TABLES.test(name.slice(prefix.length));
 
 /**
  * Видалення замовлень з усіма пов’язаними записами (товари, суми, історія, доставка, ЕН, оплата, чеки).
@@ -94,27 +101,28 @@ const ORDER_TABLE_PATTERN =
 export const deleteOrders = async (ids: number[], restock: boolean) => {
 	await ensureSiteTables();
 	if (!ids.length) return { deleted: 0 };
+	const { prefix, appPrefix } = requireConfig();
+	const main = `${prefix}order`;
 	const tables = (
 		await prisma.$queryRaw<Array<{ name: string }>>`
-			SELECT TABLE_NAME AS name FROM information_schema.COLUMNS
-			WHERE TABLE_SCHEMA = DATABASE() AND COLUMN_NAME = 'order_id' AND (TABLE_NAME LIKE 'oc\\_%' OR TABLE_NAME LIKE 'klip\\_%')`
+			SELECT TABLE_NAME AS name FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND COLUMN_NAME = 'order_id'`
 	)
 		.map(row => row.name)
-		.filter(name => ORDER_TABLE_PATTERN.test(name))
-		// oc_order — останньою: якщо щось перерветься, замовлення лишиться видимим і його можна видалити ще раз
-		.sort((a, b) => (a === 'oc_order' ? 1 : b === 'oc_order' ? -1 : a.localeCompare(b)));
+		.filter(name => isOrderTable(name, prefix, appPrefix))
+		// Сама таблиця замовлень — останньою: якщо щось перерветься, замовлення лишиться видимим і його можна видалити ще раз
+		.sort((a, b) => (a === main ? 1 : b === main ? -1 : a.localeCompare(b)));
 	const { cancelled } = await getOrderStatusIds();
 	let deleted = 0;
 	for (let index = 0; index < ids.length; index += 200) {
 		const chunk = ids.slice(index, index + 200);
 		const existing = await prisma.$queryRaw<Array<{ id: number; statusId: number }>>`
-			SELECT order_id AS id, order_status_id AS statusId FROM oc_order WHERE order_id IN (${Prisma.join(chunk)})`;
+			SELECT order_id AS id, order_status_id AS statusId FROM ${T.order} WHERE order_id IN (${Prisma.join(chunk)})`;
 		if (!existing.length) continue;
 		if (restock) {
 			for (const order of existing) {
 				if (toNumber(order.statusId) === cancelled || !toNumber(order.statusId)) continue;
 				for (const item of await orderStockItems(toNumber(order.id))) {
-					await prisma.$executeRaw`UPDATE oc_product SET quantity = quantity + ${toNumber(item.quantity)} WHERE product_id = ${toNumber(item.productId)}`;
+					await prisma.$executeRaw`UPDATE ${T.product} SET quantity = quantity + ${toNumber(item.quantity)} WHERE product_id = ${toNumber(item.productId)}`;
 				}
 			}
 		}
@@ -150,16 +158,16 @@ export const listOrders = async (page: number, filter: OrderFilter): Promise<Ord
 		>`
 			SELECT o.order_id AS id, o.date_added AS date, o.firstname, o.lastname, o.telephone, o.total, o.order_status_id AS statusId, st.name AS status,
 				o.shipping_code AS code, d.carrier, s.number, o.payment_code AS paymentCode, o.payment_method AS paymentMethod
-			FROM oc_order o
-			LEFT JOIN oc_order_status st ON st.order_status_id = o.order_status_id AND st.language_id = ${LANGUAGE_ID}
+			FROM ${T.order} o
+			LEFT JOIN ${T.order_status} st ON st.order_status_id = o.order_status_id AND st.language_id = ${LANGUAGE_ID}
 			${ORDER_JOINS}
 			WHERE ${where}
 			ORDER BY o.order_id DESC
 			LIMIT ${PAGE_SIZE} OFFSET ${(page - 1) * PAGE_SIZE}`,
 		prisma.$queryRaw<Array<{ count: bigint }>>`
-			SELECT COUNT(*) AS count FROM oc_order o ${ORDER_JOINS} WHERE ${where}`,
+			SELECT COUNT(*) AS count FROM ${T.order} o ${ORDER_JOINS} WHERE ${where}`,
 		prisma.$queryRaw<Array<{ id: number; name: string }>>`
-			SELECT order_status_id AS id, name FROM oc_order_status WHERE language_id = ${LANGUAGE_ID} ORDER BY name`,
+			SELECT order_status_id AS id, name FROM ${T.order_status} WHERE language_id = ${LANGUAGE_ID} ORDER BY name`,
 	]);
 	const options = await getOrderStatusOptions();
 	const own = new Set(options.map(option => option.id));
@@ -219,8 +227,8 @@ const loadOrderRow = async (id: number) => {
 			o.firstname, o.lastname, o.telephone, o.email, o.comment, o.total, o.payment_method AS paymentMethod, o.payment_code AS paymentCode,
 			o.shipping_method AS shippingMethod, o.shipping_code AS shippingCode, o.shipping_city AS shippingCity,
 			o.shipping_address_1 AS shippingAddress, o.shipping_postcode AS shippingPostcode
-		FROM oc_order o
-		LEFT JOIN oc_order_status st ON st.order_status_id = o.order_status_id AND st.language_id = ${LANGUAGE_ID}
+		FROM ${T.order} o
+		LEFT JOIN ${T.order_status} st ON st.order_status_id = o.order_status_id AND st.language_id = ${LANGUAGE_ID}
 		WHERE o.order_id = ${id}`;
 	if (!rows[0]) throw new AdminError('Замовлення не знайдено', 404);
 	return rows[0];
@@ -243,7 +251,7 @@ const resolveDelivery = async (order: OrderRow): Promise<{ delivery: OrderDelive
 	>`
 		SELECT carrier, service, city_ref AS cityRef, city_name AS cityName, area, warehouse_ref AS warehouseRef,
 			warehouse_name AS warehouseName, address, postcode
-		FROM klip_order_delivery WHERE order_id = ${order.id}`;
+		FROM ${A.order_delivery} WHERE order_id = ${order.id}`;
 	if (rows[0])
 		return { delivery: { ...rows[0], carrier: rows[0].carrier as Carrier, service: rows[0].service as OrderDelivery['service'] }, problem: null };
 
@@ -337,7 +345,7 @@ export const loadShipment = async (orderId: number): Promise<OrderShipment | nul
 	const rows = await prisma.$queryRaw<
 		Array<{ carrier: string; number: string; ref: string; cost: Prisma.Decimal | null; createdAt: Date; createdBy: string }>
 	>`
-		SELECT carrier, number, ref, cost, created_at AS createdAt, created_by AS createdBy FROM klip_order_shipment WHERE order_id = ${orderId}`;
+		SELECT carrier, number, ref, cost, created_at AS createdAt, created_by AS createdBy FROM ${A.order_shipment} WHERE order_id = ${orderId}`;
 	const row = rows[0];
 	return row
 		? {
@@ -375,16 +383,16 @@ export const getOrder = async (id: number): Promise<OrderDetails> => {
 			}>
 		>`
 			SELECT op.product_id AS productId, op.name, op.model, p.sku, p.image, p.quantity AS stock, op.quantity, op.price, op.total
-			FROM oc_order_product op LEFT JOIN oc_product p ON p.product_id = op.product_id
+			FROM ${T.order_product} op LEFT JOIN ${T.product} p ON p.product_id = op.product_id
 			WHERE op.order_id = ${id} ORDER BY op.order_product_id`,
 		prisma.$queryRaw<Array<{ date: Date; status: string | null; comment: string }>>`
 			SELECT h.date_added AS date, st.name AS status, h.comment
-			FROM oc_order_history h
-			LEFT JOIN oc_order_status st ON st.order_status_id = h.order_status_id AND st.language_id = ${LANGUAGE_ID}
+			FROM ${T.order_history} h
+			LEFT JOIN ${T.order_status} st ON st.order_status_id = h.order_status_id AND st.language_id = ${LANGUAGE_ID}
 			WHERE h.order_id = ${id} ORDER BY h.order_history_id`,
 		loadShipment(id),
 		prisma.$queryRaw<Array<{ code: string; text: string; checkedAt: Date }>>`
-			SELECT status_code AS code, status_text AS text, checked_at AS checkedAt FROM klip_shipment_tracking WHERE order_id = ${id}`,
+			SELECT status_code AS code, status_text AS text, checked_at AS checkedAt FROM ${A.shipment_tracking} WHERE order_id = ${id}`,
 		getOrderStatusOptions(),
 		getOrderPayment(id, { paymentCode: order.paymentCode, paymentMethod: decodeText(order.paymentMethod), total: toNumber(order.total) }),
 	]);

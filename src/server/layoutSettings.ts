@@ -1,5 +1,5 @@
 /**
- * Налаштування хедера й футера (klip_setting, ключі «header» і «footer»).
+ * Налаштування хедера й футера (app_setting, ключі «header» і «footer»).
  * Значення за замовчуванням повторюють вигляд сайту до появи налаштувань.
  */
 import prisma from '../../prisma/lib/prisma';
@@ -9,6 +9,7 @@ import { AdminError } from './adminAuth';
 import { bool, int, str } from './admin/common';
 import type { ColorScheme, FooterSettings, HeaderSettings, LayoutSettings, Sizes } from '@/types/layout';
 import { DEFAULT_FOOTER, DEFAULT_HEADER } from '@/shared/layoutDefaults';
+import { A } from '@/server/tables';
 
 export { DEFAULT_FOOTER, DEFAULT_HEADER };
 
@@ -96,11 +97,11 @@ export const parseFooterSettings = (body: Record<string, unknown>): FooterSettin
 };
 
 const readSetting = async (name: string): Promise<Record<string, unknown>> => {
-	const rows = await prisma.$queryRaw<Array<{ value: string }>>`SELECT value FROM klip_setting WHERE name = ${name}`;
+	const rows = await prisma.$queryRaw<Array<{ value: string }>>`SELECT value FROM ${A.setting} WHERE name = ${name}`;
 	try {
 		return rows[0] ? (JSON.parse(rows[0].value) as Record<string, unknown>) : {};
 	} catch {
-		console.error(`klip_setting.${name} is not valid JSON — using defaults`);
+		console.error(`app_setting.${name} is not valid JSON — using defaults`);
 		return {};
 	}
 };
@@ -109,7 +110,7 @@ const safeParse = <T>(parse: (body: Record<string, unknown>) => T, body: Record<
 	try {
 		return parse(body);
 	} catch (error) {
-		console.error(`klip_setting.${name} is invalid — using defaults`, error);
+		console.error(`app_setting.${name} is invalid — using defaults`, error);
 		return fallback;
 	}
 };
@@ -126,7 +127,7 @@ export const getLayoutSettings = cached('site', async (): Promise<LayoutSettings
 export const saveLayoutSetting = async (name: 'header' | 'footer', value: HeaderSettings | FooterSettings) => {
 	await ensureSiteTables();
 	await prisma.$executeRaw`
-		INSERT INTO klip_setting (name, value) VALUES (${name}, ${JSON.stringify(value)})
+		INSERT INTO ${A.setting} (name, value) VALUES (${name}, ${JSON.stringify(value)})
 		ON DUPLICATE KEY UPDATE value = VALUES(value)`;
 	invalidateCache('site');
 };

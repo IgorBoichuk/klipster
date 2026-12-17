@@ -8,7 +8,7 @@ import { addViewedProduct } from '@/helpers/viewedProducts';
 import { cn, formatPrice } from '@/config';
 import { QuantityInput } from './QuantityInput';
 import BreadCrumb from './BreadCrumb';
-import Placeholder from '../../public/images/avatar/avatar2.png';
+import Placeholder from '../../public/logo/logo.svg'; // фото немає — логотип магазину
 
 interface CharacteristicProps {
 	attribute: ProductAttribute;
@@ -36,7 +36,7 @@ const Characteristic = ({ attribute, categorySlug }: CharacteristicProps) => {
 									{item}
 								</Link>
 							</Fragment>
-					  ))
+						))
 					: value}
 			</span>
 		</div>
@@ -71,7 +71,7 @@ export const SingleProductCrad = ({ product }: { product: ProductDetails }) => {
 							fill
 							priority
 							sizes='(min-width: 768px) 50vw, 100vw'
-							className='object-contain'
+							className={mainImage ? 'object-contain' : 'object-contain p-12'}
 						/>
 					</div>
 					{product.images.length > 1 && (
@@ -104,9 +104,7 @@ export const SingleProductCrad = ({ product }: { product: ProductDetails }) => {
 					</div>
 					<p className={cn('font-medium', product.inStock ? 'text-green-700' : 'text-red-600')}>{product.stockStatus}</p>
 					<div className='grid grid-cols-2 gap-4 items-center py-2'>
-						<p className='text-2xl 3xl:text-4xl font-semibold'>
-							{formatPrice(canBuy ? quantity * product.price : product.price)}
-						</p>
+						<p className='text-2xl 3xl:text-4xl font-semibold'>{formatPrice(canBuy ? quantity * product.price : product.price)}</p>
 						{canBuy && <QuantityInput value={quantity} onChange={setQuantity} custom='h-10 3xl:h-14' />}
 					</div>
 					<button
@@ -132,11 +130,7 @@ export const SingleProductCrad = ({ product }: { product: ProductDetails }) => {
 							<h2 className='text-lg 3xl:text-2xl font-semibold pt-2'>Характеристики</h2>
 							<div className='grid gap-2'>
 								{product.attributes.map(attribute => (
-									<Characteristic
-										key={attribute.name}
-										attribute={attribute}
-										categorySlug={product.breadcrumbs.at(-1)?.slug}
-									/>
+									<Characteristic key={attribute.name} attribute={attribute} categorySlug={product.breadcrumbs.at(-1)?.slug} />
 								))}
 							</div>
 						</>

@@ -6,8 +6,8 @@ const nextConfig: NextConfig = {
 		// Фото віддаються як є: з папки сайту або з адреси старого магазину (Налаштування → «Папка фото старого магазину»)
 		unoptimized: true,
 	},
-	// output: 'export',
-	// output: 'standalone',
+	// Самодостатній сервер для розгортання без npm install (npm run package)
+	output: 'standalone',
 };
 
 export default nextConfig;

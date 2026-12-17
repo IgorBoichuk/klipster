@@ -1,5 +1,5 @@
 /**
- * Налаштування оплати й чеків (klip_setting, ключ «payments»).
+ * Налаштування оплати й чеків (app_setting, ключ «payments»).
  * Ключі й паролі зберігаються в базі й ніколи не віддаються в браузер — лише останні 4 символи.
  */
 import prisma from '../../../prisma/lib/prisma';
@@ -9,6 +9,7 @@ import { AdminError } from '../adminAuth';
 import { bool, str } from '../admin/common';
 import { ONLINE_PROVIDERS, PAYMENT_METHOD_NAMES } from '@/shared/paymentLabels';
 import type { PaymentSection, PaymentSettings, PaymentSettingsView, PublicPaymentOption } from '@/types/payments';
+import { A } from '@/server/tables';
 
 const KEY = 'payments';
 
@@ -51,12 +52,12 @@ const merge = <T extends object>(defaults: T, saved: unknown): T => {
 
 export const getPaymentSettings = cached('site', async (): Promise<PaymentSettings> => {
 	await ensureSiteTables();
-	const rows = await prisma.$queryRaw<Array<{ value: string }>>`SELECT value FROM klip_setting WHERE name = ${KEY}`;
+	const rows = await prisma.$queryRaw<Array<{ value: string }>>`SELECT value FROM ${A.setting} WHERE name = ${KEY}`;
 	let saved: Partial<PaymentSettings> = {};
 	try {
 		saved = rows[0] ? JSON.parse(rows[0].value) : {};
 	} catch {
-		console.error('klip_setting.payments is not valid JSON — using defaults');
+		console.error('app_setting.payments is not valid JSON — using defaults');
 	}
 	const result = {} as PaymentSettings;
 	for (const section of PAYMENT_SECTIONS) (result as unknown as Record<string, unknown>)[section] = merge(DEFAULT_PAYMENTS[section], saved[section]);
@@ -66,7 +67,7 @@ export const getPaymentSettings = cached('site', async (): Promise<PaymentSettin
 const store = async (settings: PaymentSettings) => {
 	await ensureSiteTables();
 	await prisma.$executeRaw`
-		INSERT INTO klip_setting (name, value) VALUES (${KEY}, ${JSON.stringify(settings)})
+		INSERT INTO ${A.setting} (name, value) VALUES (${KEY}, ${JSON.stringify(settings)})
 		ON DUPLICATE KEY UPDATE value = VALUES(value)`;
 	invalidateCache('site');
 };

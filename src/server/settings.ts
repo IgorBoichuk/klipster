@@ -1,6 +1,7 @@
 import prisma from '../../prisma/lib/prisma';
+import { T } from '@/server/tables';
 
-/** Налаштування магазину з адмінки OpenCart (oc_setting), які потрібні сайту */
+/** Налаштування магазину з адмінки OpenCart (setting), які потрібні сайту */
 export interface ShopSettings {
 	stockCheckout: boolean; // чи можна замовляти товари, яких немає на складі
 	orderStatusId: number; // статус нового замовлення («Очікування»)
@@ -28,7 +29,7 @@ export const getShopSettings = async (): Promise<ShopSettings> => {
 	if (cache && Date.now() - cache.loadedAt < CACHE_TTL) return cache.value;
 
 	const rows = await prisma.$queryRaw<Array<{ key: string; value: string }>>`
-		SELECT \`key\`, value FROM oc_setting
+		SELECT \`key\`, value FROM ${T.setting}
 		WHERE store_id = 0 AND \`key\` IN ('config_stock_checkout', 'config_order_status_id', 'config_invoice_prefix',
 			'config_customer_group_id', 'config_country_id', 'config_zone_id', 'config_currency')`;
 	const map = new Map(rows.map(row => [row.key, row.value]));

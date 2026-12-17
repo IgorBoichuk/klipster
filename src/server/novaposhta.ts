@@ -1,12 +1,13 @@
 /**
  * Довідники Нової Пошти для оформлення замовлення. Лише читання.
- * Джерело — власна синхронізація з API (klip_np_city / klip_np_warehouse), а поки її не було —
- * таблиці модуля OpenCart (oc_novaposhta_cities / oc_novaposhta_departments).
+ * Джерело — власна синхронізація з API (app_np_city / app_np_warehouse), а поки її не було —
+ * таблиці модуля OpenCart (novaposhta_cities / novaposhta_departments).
  */
 import { Prisma } from '@prisma/client';
 import prisma from '../../prisma/lib/prisma';
 import { hasOwnNpTables } from './shipping/npSync';
 import type { NpCity, NpDepartment } from '@/types';
+import { T, A } from '@/server/tables';
 
 export const POSTOMAT_TYPE = 'f9316480-5f2d-425d-bc2c-ac7cd29decf0';
 
@@ -14,12 +15,12 @@ export const POSTOMAT_TYPE = 'f9316480-5f2d-425d-bc2c-ac7cd29decf0';
 const tables = async () =>
 	(await hasOwnNpTables())
 		? {
-				city: Prisma.sql`(SELECT ref AS Ref, name AS Description, area AS AreaDescription, type AS SettlementTypeDescription FROM klip_np_city)`,
-				warehouse: Prisma.sql`(SELECT ref AS Ref, city_ref AS CityRef, number AS Number, name AS Description, type_ref AS TypeOfWarehouse, status AS WarehouseStatus FROM klip_np_warehouse)`,
+				city: Prisma.sql`(SELECT ref AS Ref, name AS Description, area AS AreaDescription, type AS SettlementTypeDescription FROM ${A.np_city})`,
+				warehouse: Prisma.sql`(SELECT ref AS Ref, city_ref AS CityRef, number AS Number, name AS Description, type_ref AS TypeOfWarehouse, status AS WarehouseStatus FROM ${A.np_warehouse})`,
 			}
 		: {
-				city: Prisma.sql`oc_novaposhta_cities`,
-				warehouse: Prisma.sql`oc_novaposhta_departments`,
+				city: Prisma.sql`${T.novaposhta_cities}`,
+				warehouse: Prisma.sql`${T.novaposhta_departments}`,
 			};
 
 // LIKE-шаблон без спецсимволів користувача
@@ -39,9 +40,7 @@ export const searchCities = async (query: string, limit = 15): Promise<NpCity[]>
 		ORDER BY (c.Description = ${text}) DESC, departments DESC, c.Description
 		LIMIT ${limit}`;
 
-	return rows
-		.filter(row => Number(row.departments) > 0)
-		.map(row => ({ ref: row.ref, name: row.name, area: row.area, type: row.type }));
+	return rows.filter(row => Number(row.departments) > 0).map(row => ({ ref: row.ref, name: row.name, area: row.area, type: row.type }));
 };
 
 export const getCity = async (ref: string): Promise<NpCity | null> => {

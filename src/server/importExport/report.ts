@@ -6,8 +6,8 @@ import { randomUUID } from 'node:crypto';
 import type { ReportRow, RowAction } from '@/types/importExport';
 
 const MAX_REPORTS = 3;
-const memory = globalThis as unknown as { klipImportReports?: Map<string, ReportRow[]> };
-const reports = (memory.klipImportReports ??= new Map<string, ReportRow[]>());
+const memory = globalThis as unknown as { storeImportReports?: Map<string, ReportRow[]> };
+const reports = (memory.storeImportReports ??= new Map<string, ReportRow[]>());
 
 export const storeReport = (rows: ReportRow[]) => {
 	while (reports.size >= MAX_REPORTS) reports.delete(reports.keys().next().value!);

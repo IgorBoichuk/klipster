@@ -1,5 +1,5 @@
 /**
- * Оформлення замовлення: запис у таблиці OpenCart (oc_order, oc_order_product, oc_order_total, oc_order_history),
+ * Оформлення замовлення: запис у таблиці OpenCart (order, order_product, order_total, order_history),
  * щоб замовлення з'являлися в адмінці магазину поруч з іншими.
  *
  * Таблиці OpenCart — MyISAM, транзакцій там немає. Тому записуємо по черзі,
@@ -19,6 +19,7 @@ import { createPaymentRecord } from './payments/payments';
 import { isOnline, PAYMENT_CODES, PAYMENT_METHOD_NAMES } from '@/shared/paymentLabels';
 import type { PaymentMethod } from '@/types/payments';
 import type { OrderRequest, OrderResult } from '@/types';
+import { T, A } from '@/server/tables';
 
 const LANGUAGE_ID = 1;
 const STORE_ID = 0;
@@ -27,7 +28,10 @@ const MAX_ITEMS = 100;
 const MAX_QUANTITY = 999;
 
 export class OrderError extends Error {
-	constructor(message: string, public status = 400) {
+	constructor(
+		message: string,
+		public status = 400
+	) {
 		super(message);
 	}
 }
@@ -78,7 +82,8 @@ const validate = (body: Partial<OrderRequest>): ValidOrder => {
 	if (email && !EMAIL_PATTERN.test(email)) throw new OrderError('Перевірте email');
 
 	const carrier = body.carrier === 'ukrposhta' ? 'ukrposhta' : 'novaposhta';
-	const delivery = carrier === 'ukrposhta' ? 'department' : body.delivery === 'courier' ? 'courier' : body.delivery === 'department' ? 'department' : null;
+	const delivery =
+		carrier === 'ukrposhta' ? 'department' : body.delivery === 'courier' ? 'courier' : body.delivery === 'department' ? 'department' : null;
 	if (!delivery) throw new OrderError('Оберіть спосіб доставки');
 
 	const cityRef = carrier === 'novaposhta' ? text(body.cityRef, 36) : '';
@@ -128,11 +133,20 @@ interface DbProduct {
 
 const loadProducts = async (ids: number[]): Promise<Map<number, DbProduct>> => {
 	const rows = await prisma.$queryRaw<
-		Array<{ id: number; name: string; model: string; sku: string; price: Prisma.Decimal; quantity: number; minimum: number; subtract: number | boolean }>
+		Array<{
+			id: number;
+			name: string;
+			model: string;
+			sku: string;
+			price: Prisma.Decimal;
+			quantity: number;
+			minimum: number;
+			subtract: number | boolean;
+		}>
 	>`
 		SELECT p.product_id AS id, pd.name, p.model, p.sku, p.price, p.quantity, p.minimum, p.subtract
-		FROM oc_product p
-		JOIN oc_product_description pd ON pd.product_id = p.product_id AND pd.language_id = ${LANGUAGE_ID}
+		FROM ${T.product} p
+		JOIN ${T.product_description} pd ON pd.product_id = p.product_id AND pd.language_id = ${LANGUAGE_ID}
 		WHERE p.product_id IN (${Prisma.join(ids)}) AND p.status = 1`;
 
 	return new Map(
@@ -156,7 +170,7 @@ const loadProducts = async (ids: number[]): Promise<Map<number, DbProduct>> => {
 const findZone = async (cityName: string, area: string, countryId: number, fallbackId: number) => {
 	const name = cityName === 'Київ' ? 'Київ' : `${area} область`;
 	const rows = await prisma.$queryRaw<Array<{ id: number; name: string }>>`
-		SELECT zone_id AS id, name FROM oc_zone WHERE country_id = ${countryId} AND name = ${name} LIMIT 1`;
+		SELECT zone_id AS id, name FROM ${T.zone} WHERE country_id = ${countryId} AND name = ${name} LIMIT 1`;
 	return rows[0] ? { id: Number(rows[0].id), name: rows[0].name } : { id: fallbackId, name };
 };
 
@@ -209,10 +223,13 @@ export const createOrder = async (body: Partial<OrderRequest>, meta: RequestMeta
 	// Автоматичний чек — лише для замовлень, оформлених після ввімкнення цієї опції, і лише для онлайн-оплати
 	const paymentSettings = await getPaymentSettings();
 	const autoReceipt =
-		isOnline(paymentMethodKey) && paymentSettings.checkbox.enabled && paymentSettings.checkbox.autoReceipts && isConfigured(paymentSettings, 'checkbox');
+		isOnline(paymentMethodKey) &&
+		paymentSettings.checkbox.enabled &&
+		paymentSettings.checkbox.autoReceipts &&
+		isConfigured(paymentSettings, 'checkbox');
 	await ensureSiteTables();
 
-	// Дані доставки: для oc_order — назви, для klip_order_delivery — ще й ідентифікатори служби (потрібні для ЕН)
+	// Дані доставки: для order — назви, для app_order_delivery — ще й ідентифікатори служби (потрібні для ЕН)
 	let shippingAddress = order.address;
 	let cityName: string;
 	let postcode = '';
@@ -234,7 +251,13 @@ export const createOrder = async (body: Partial<OrderRequest>, meta: RequestMeta
 		zone = await findZone(city.name, city.area, settings.countryId, settings.zoneId);
 		shippingMethod = order.delivery === 'department' ? 'Нова Пошта: у відділення' : 'Нова Пошта: кур`єром';
 		shippingCode = order.delivery === 'department' ? 'novaposhta.department' : 'novaposhta.doors';
-		deliveryRow = { service: order.delivery === 'department' ? 'warehouse' : 'courier', cityRef: city.ref, area: city.area, warehouseRef: order.departmentRef, warehouseName };
+		deliveryRow = {
+			service: order.delivery === 'department' ? 'warehouse' : 'courier',
+			cityRef: city.ref,
+			area: city.area,
+			warehouseRef: order.departmentRef,
+			warehouseName,
+		};
 	} else {
 		cityName = order.upCity.slice(0, 128);
 		postcode = order.upPostcode;
@@ -252,7 +275,7 @@ export const createOrder = async (body: Partial<OrderRequest>, meta: RequestMeta
 		async tx => {
 			// Взаємодія в межах $transaction гарантує одне з'єднання — потрібно для LAST_INSERT_ID()
 			await tx.$executeRaw`
-				INSERT INTO oc_order SET
+				INSERT INTO ${T.order} SET
 					invoice_no = 0, invoice_prefix = ${settings.invoicePrefix}, novaposhta_cn_number = '', novaposhta_cn_ref = '',
 					store_id = ${STORE_ID}, store_name = ${site.companyName.slice(0, 64)}, store_url = ${meta.storeUrl},
 					customer_id = 0, customer_group_id = ${settings.customerGroupId},
@@ -282,33 +305,33 @@ export const createOrder = async (body: Partial<OrderRequest>, meta: RequestMeta
 
 			try {
 				await tx.$executeRaw`
-					INSERT INTO klip_order_delivery (order_id, carrier, service, city_ref, city_name, area, warehouse_ref, warehouse_name, address, postcode)
+					INSERT INTO ${A.order_delivery} (order_id, carrier, service, city_ref, city_name, area, warehouse_ref, warehouse_name, address, postcode)
 					VALUES (${orderId}, ${order.carrier}, ${deliveryRow.service}, ${deliveryRow.cityRef}, ${cityName}, ${deliveryRow.area},
 						${deliveryRow.warehouseRef}, ${deliveryRow.warehouseName.slice(0, 255)}, ${order.address}, ${postcode})`;
 
 				for (const { product, quantity, total: lineTotal } of lines) {
 					await tx.$executeRaw`
-						INSERT INTO oc_order_product SET order_id = ${orderId}, product_id = ${product.id},
+						INSERT INTO ${T.order_product} SET order_id = ${orderId}, product_id = ${product.id},
 							name = ${product.name.slice(0, 255)}, model = ${product.model.slice(0, 64)}, quantity = ${quantity},
 							price = ${product.price}, total = ${lineTotal}, tax = 0, reward = 0`;
 				}
 
 				await tx.$executeRaw`
-					INSERT INTO oc_order_total (order_id, code, title, value, sort_order) VALUES
+					INSERT INTO ${T.order_total} (order_id, code, title, value, sort_order) VALUES
 						(${orderId}, 'sub_total', 'Разом', ${total}, 1),
 						(${orderId}, 'total', 'Всього до сплати', ${total}, 9)`;
 
 				await tx.$executeRaw`
-					INSERT INTO oc_order_history SET order_id = ${orderId}, order_status_id = ${newStatusId},
+					INSERT INTO ${T.order_history} SET order_id = ${orderId}, order_status_id = ${newStatusId},
 						notify = 0, comment = ${`Замовлення з сайту ${site.companyName}. Оплата: ${paymentMethod}.`}, date_added = NOW()`;
 
 				// Після підтвердження замовлення списуємо залишки всіх товарів (до наступного оновлення прайсу).
 				// Умова в UPDATE захищає від продажу більшого, ніж є, якщо два покупці замовляють одночасно.
 				for (const { product, quantity } of lines) {
 					const updated = settings.stockCheckout
-						? await tx.$executeRaw`UPDATE oc_product SET quantity = quantity - ${quantity} WHERE product_id = ${product.id}`
+						? await tx.$executeRaw`UPDATE ${T.product} SET quantity = quantity - ${quantity} WHERE product_id = ${product.id}`
 						: await tx.$executeRaw`
-							UPDATE oc_product SET quantity = quantity - ${quantity}
+							UPDATE ${T.product} SET quantity = quantity - ${quantity}
 							WHERE product_id = ${product.id} AND quantity >= ${quantity}`;
 					if (updated === 0) {
 						throw new OrderError(`Товар «${product.name}» щойно закінчився. Оновіть кошик.`, 409);
@@ -317,22 +340,22 @@ export const createOrder = async (body: Partial<OrderRequest>, meta: RequestMeta
 				}
 				// Запам'ятовуємо списане — при скасуванні замовлення повернеться саме це
 				await tx.$executeRaw`
-					INSERT INTO klip_order_stock (order_id, product_id, quantity)
+					INSERT INTO ${A.order_stock} (order_id, product_id, quantity)
 					VALUES ${Prisma.join(subtracted.map(item => Prisma.sql`(${orderId}, ${item.id}, ${item.quantity})`))}`;
 
 				paymentToken = await createPaymentRecord(tx, orderId, paymentMethodKey, total, autoReceipt);
 			} catch (error) {
 				// MyISAM не відкочує зміни сам — прибираємо частково записане замовлення
 				for (const item of subtracted) {
-					await tx.$executeRaw`UPDATE oc_product SET quantity = quantity + ${item.quantity} WHERE product_id = ${item.id}`;
+					await tx.$executeRaw`UPDATE ${T.product} SET quantity = quantity + ${item.quantity} WHERE product_id = ${item.id}`;
 				}
-				await tx.$executeRaw`DELETE FROM klip_order_stock WHERE order_id = ${orderId}`;
-				await tx.$executeRaw`DELETE FROM klip_order_payment WHERE order_id = ${orderId}`;
-				await tx.$executeRaw`DELETE FROM klip_order_delivery WHERE order_id = ${orderId}`;
-				await tx.$executeRaw`DELETE FROM oc_order_product WHERE order_id = ${orderId}`;
-				await tx.$executeRaw`DELETE FROM oc_order_total WHERE order_id = ${orderId}`;
-				await tx.$executeRaw`DELETE FROM oc_order_history WHERE order_id = ${orderId}`;
-				await tx.$executeRaw`DELETE FROM oc_order WHERE order_id = ${orderId}`;
+				await tx.$executeRaw`DELETE FROM ${A.order_stock} WHERE order_id = ${orderId}`;
+				await tx.$executeRaw`DELETE FROM ${A.order_payment} WHERE order_id = ${orderId}`;
+				await tx.$executeRaw`DELETE FROM ${A.order_delivery} WHERE order_id = ${orderId}`;
+				await tx.$executeRaw`DELETE FROM ${T.order_product} WHERE order_id = ${orderId}`;
+				await tx.$executeRaw`DELETE FROM ${T.order_total} WHERE order_id = ${orderId}`;
+				await tx.$executeRaw`DELETE FROM ${T.order_history} WHERE order_id = ${orderId}`;
+				await tx.$executeRaw`DELETE FROM ${T.order} WHERE order_id = ${orderId}`;
 				throw error;
 			}
 

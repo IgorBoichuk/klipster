@@ -7,11 +7,11 @@ const CACHE_TTL = 10 * 60 * 1000;
 
 export type CacheScope = 'catalog' | 'site';
 
-const holder = globalThis as unknown as { klipCacheVersions?: Record<string, number> };
-const versionOf = (scope: CacheScope) => holder.klipCacheVersions?.[scope] ?? 0;
+const holder = globalThis as unknown as { storeCacheVersions?: Record<string, number> };
+const versionOf = (scope: CacheScope) => holder.storeCacheVersions?.[scope] ?? 0;
 
 export const invalidateCache = (scope: CacheScope) => {
-	holder.klipCacheVersions = { ...holder.klipCacheVersions, [scope]: versionOf(scope) + 1 };
+	holder.storeCacheVersions = { ...holder.storeCacheVersions, [scope]: versionOf(scope) + 1 };
 };
 
 /** Паралельні запити чекають на одне завантаження */

@@ -15,6 +15,7 @@ import { publishFeed, siteOrigin } from './exporter';
 import { fetchSource } from './source';
 import { startImport } from './jobs';
 import type { IeLogEntry, IeTask, ImportJob, TaskSchedule } from '@/types/importExport';
+import { A } from '@/server/tables';
 
 const TIME_ZONE = process.env.DB_TIME_ZONE || 'Europe/Kyiv';
 const CRON_KEY_SETTING = 'ie_cron_key';
@@ -79,7 +80,7 @@ export const parseSchedule = (raw: unknown): TaskSchedule => {
 
 export const getCronKey = async (): Promise<string> => {
 	await ensureSiteTables();
-	const [row] = await prisma.$queryRaw<Array<{ value: string }>>`SELECT value FROM klip_setting WHERE name = ${CRON_KEY_SETTING}`;
+	const [row] = await prisma.$queryRaw<Array<{ value: string }>>`SELECT value FROM ${A.setting} WHERE name = ${CRON_KEY_SETTING}`;
 	if (row?.value) return row.value;
 	return regenerateCronKey();
 };
@@ -87,7 +88,7 @@ export const getCronKey = async (): Promise<string> => {
 export const regenerateCronKey = async () => {
 	const key = randomBytes(24).toString('hex');
 	await prisma.$executeRaw`
-		INSERT INTO klip_setting (name, value) VALUES (${CRON_KEY_SETTING}, ${key}) ON DUPLICATE KEY UPDATE value = VALUES(value)`;
+		INSERT INTO ${A.setting} (name, value) VALUES (${CRON_KEY_SETTING}, ${key}) ON DUPLICATE KEY UPDATE value = VALUES(value)`;
 	return key;
 };
 
@@ -121,7 +122,7 @@ const loadTaskRows = async (id?: number) => {
 	return prisma.$queryRaw<TaskRow[]>`
 		SELECT t.task_id AS id, t.name, t.profile_id AS profileId, t.enabled, t.schedule, CAST(t.last_run_at AS CHAR) AS lastRunAt,
 			CAST(t.next_run_at AS CHAR) AS nextRunAt, t.last_status AS lastStatus, t.last_message AS lastMessage, p.name AS profileName, p.kind
-		FROM klip_ie_task t LEFT JOIN klip_import_profile p ON p.profile_id = t.profile_id
+		FROM ${A.ie_task} t LEFT JOIN ${A.import_profile} p ON p.profile_id = t.profile_id
 		${id ? Prisma.sql`WHERE t.task_id = ${id}` : Prisma.empty}
 		ORDER BY t.name`;
 };
@@ -175,12 +176,12 @@ export const saveTask = async (id: number | null, body: Record<string, unknown>)
 	const json = JSON.stringify(schedule);
 	if (id) {
 		const updated = await prisma.$executeRaw`
-			UPDATE klip_ie_task SET name = ${name}, profile_id = ${profileId}, enabled = ${enabled}, schedule = ${json}, next_run_at = ${next}
+			UPDATE ${A.ie_task} SET name = ${name}, profile_id = ${profileId}, enabled = ${enabled}, schedule = ${json}, next_run_at = ${next}
 			WHERE task_id = ${id}`;
 		if (!updated) throw new AdminError('Завдання не знайдено', 404);
 	} else {
 		await prisma.$executeRaw`
-			INSERT INTO klip_ie_task (name, profile_id, enabled, schedule, next_run_at, created_at)
+			INSERT INTO ${A.ie_task} (name, profile_id, enabled, schedule, next_run_at, created_at)
 			VALUES (${name}, ${profileId}, ${enabled}, ${json}, ${next}, NOW())`;
 	}
 	return { ok: true };
@@ -188,7 +189,7 @@ export const saveTask = async (id: number | null, body: Record<string, unknown>)
 
 export const deleteTask = async (id: number) => {
 	await ensureSiteTables();
-	await prisma.$executeRaw`DELETE FROM klip_ie_task WHERE task_id = ${id}`;
+	await prisma.$executeRaw`DELETE FROM ${A.ie_task} WHERE task_id = ${id}`;
 	return { ok: true };
 };
 
@@ -203,11 +204,11 @@ const writeLog = async (entry: {
 	startedAt: string;
 }) => {
 	await prisma.$executeRaw`
-		INSERT INTO klip_ie_log (task_id, task_name, kind, status, message, started_at, finished_at)
+		INSERT INTO ${A.ie_log} (task_id, task_name, kind, status, message, started_at, finished_at)
 		VALUES (${entry.taskId}, ${entry.taskName.slice(0, 100)}, ${entry.kind}, ${entry.status}, ${entry.message.slice(0, 2000)}, ${entry.startedAt}, ${wallText(wallNow())})`;
 	// Журнал не росте безмежно: останні 500 записів
 	await prisma.$executeRaw`
-		DELETE FROM klip_ie_log WHERE log_id < (SELECT min_id FROM (SELECT log_id AS min_id FROM klip_ie_log ORDER BY log_id DESC LIMIT 1 OFFSET 499) AS keep)`;
+		DELETE FROM ${A.ie_log} WHERE log_id < (SELECT min_id FROM (SELECT log_id AS min_id FROM ${A.ie_log} ORDER BY log_id DESC LIMIT 1 OFFSET 499) AS keep)`;
 };
 
 export const listLogs = async (taskId?: number): Promise<IeLogEntry[]> => {
@@ -226,7 +227,7 @@ export const listLogs = async (taskId?: number): Promise<IeLogEntry[]> => {
 	>`
 		SELECT log_id AS id, task_id AS taskId, task_name AS taskName, kind, status, message,
 			CAST(started_at AS CHAR) AS startedAt, CAST(finished_at AS CHAR) AS finishedAt
-		FROM klip_ie_log ${taskId ? Prisma.sql`WHERE task_id = ${taskId}` : Prisma.empty}
+		FROM ${A.ie_log} ${taskId ? Prisma.sql`WHERE task_id = ${taskId}` : Prisma.empty}
 		ORDER BY log_id DESC LIMIT 100`;
 	return rows.map(row => ({
 		id: toNumber(row.id),
@@ -295,7 +296,7 @@ export const runTask = async (taskId: number, requestOrigin = ''): Promise<{ ok:
 		const task = toTask(row, '', '');
 		const next = task.enabled ? nextRunAfter(task.schedule) : null;
 		await prisma.$executeRaw`
-			UPDATE klip_ie_task SET last_run_at = ${wallText(wallNow())}, next_run_at = ${next}, last_status = ${result.ok ? 'ok' : 'error'},
+			UPDATE ${A.ie_task} SET last_run_at = ${wallText(wallNow())}, next_run_at = ${next}, last_status = ${result.ok ? 'ok' : 'error'},
 				last_message = ${result.message.slice(0, 1000)}
 			WHERE task_id = ${taskId}`;
 		return result;
@@ -306,29 +307,29 @@ export const runTask = async (taskId: number, requestOrigin = ''): Promise<{ ok:
 
 // ---------- планувальник ----------
 
-const memory = globalThis as unknown as { klipIeTimer?: NodeJS.Timeout; klipIeTicking?: boolean };
+const memory = globalThis as unknown as { storeIeTimer?: NodeJS.Timeout; storeIeTicking?: boolean };
 
 /** Щохвилини запускає завдання, час яких настав (по одному, щоб імпорти не накладались) */
 export const scheduleIeTasks = () => {
-	if (memory.klipIeTimer || process.env.IE_SCHEDULER === 'off') return;
+	if (memory.storeIeTimer || process.env.IE_SCHEDULER === 'off') return;
 	const tick = async () => {
-		if (memory.klipIeTicking) return;
-		memory.klipIeTicking = true;
+		if (memory.storeIeTicking) return;
+		memory.storeIeTicking = true;
 		try {
 			await ensureSiteTables();
 			const now = wallText(wallNow());
 			const due = await prisma.$queryRaw<Array<{ id: number }>>`
-				SELECT task_id AS id FROM klip_ie_task WHERE enabled = 1 AND next_run_at IS NOT NULL AND next_run_at <= ${now} ORDER BY next_run_at`;
+				SELECT task_id AS id FROM ${A.ie_task} WHERE enabled = 1 AND next_run_at IS NOT NULL AND next_run_at <= ${now} ORDER BY next_run_at`;
 			for (const { id } of due) {
 				await runTask(toNumber(id)).catch(error => console.error(`Scheduled task ${id} failed:`, error));
 			}
 		} catch (error) {
 			console.error('Import/export scheduler failed:', error);
 		} finally {
-			memory.klipIeTicking = false;
+			memory.storeIeTicking = false;
 		}
 	};
-	memory.klipIeTimer = setInterval(tick, 60 * 1000);
-	memory.klipIeTimer.unref?.();
+	memory.storeIeTimer = setInterval(tick, 60 * 1000);
+	memory.storeIeTimer.unref?.();
 	setTimeout(tick, 90 * 1000).unref?.();
 };

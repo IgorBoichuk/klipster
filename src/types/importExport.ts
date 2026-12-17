@@ -62,7 +62,7 @@ export interface ImportOptions {
 	quantityMode: 'replace' | 'add' | 'subtract'; // кількість: замінити, додати до наявної, відняти
 	includeParents: 'none' | 'parent' | 'all'; // додавати товар і в батьківські категорії
 	filterToCategory: boolean; // фільтри товарів додавати до їхніх категорій
-	label: string; // мітка імпорту (oc_product.import_batch); порожньо — не змінювати
+	label: string; // мітка імпорту (product.import_batch); порожньо — не змінювати
 	missing: MissingItemsOptions;
 	images: ImageOptions;
 	bindings: CategoryBindings;

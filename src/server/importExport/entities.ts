@@ -34,6 +34,7 @@ import type { ProgressReporter } from './products';
 import type { ExportFilters, ImportEntity, ImportIssue, ImportOptions, ImportPreview, ReportRow } from '@/types/importExport';
 import { PAYMENT_STATUS_NAMES } from '@/shared/paymentLabels';
 import type { PaymentStatus } from '@/types/payments';
+import { T, A } from '@/server/tables';
 
 export interface EntityColumn {
 	key: string;
@@ -167,12 +168,12 @@ const manufacturers: EntityDef = {
 			>`
 				SELECT m.manufacturer_id AS id, m.name, m.image, m.sort_order AS sortOrder, m.noindex, md.description, md.meta_title AS metaTitle,
 					md.meta_description AS metaDescription, md.meta_h1 AS metaH1,
-					(SELECT COUNT(*) FROM oc_product p WHERE p.manufacturer_id = m.manufacturer_id) AS products
-				FROM oc_manufacturer m
-				LEFT JOIN oc_manufacturer_description md ON md.manufacturer_id = m.manufacturer_id AND md.language_id = ${LANGUAGE_ID}
+					(SELECT COUNT(*) FROM ${T.product} p WHERE p.manufacturer_id = m.manufacturer_id) AS products
+				FROM ${T.manufacturer} m
+				LEFT JOIN ${T.manufacturer_description} md ON md.manufacturer_id = m.manufacturer_id AND md.language_id = ${LANGUAGE_ID}
 				ORDER BY m.sort_order, m.name`,
 			prisma.$queryRaw<Array<{ query: string; keyword: string }>>`
-				SELECT query, keyword FROM oc_seo_url WHERE store_id = ${STORE_ID} AND language_id = ${LANGUAGE_ID} AND query LIKE 'manufacturer_id=%'`,
+				SELECT query, keyword FROM ${T.seo_url} WHERE store_id = ${STORE_ID} AND language_id = ${LANGUAGE_ID} AND query LIKE 'manufacturer_id=%'`,
 		]);
 		const keywordOf = new Map(keywords.map(row => [Number(row.query.slice('manufacturer_id='.length)), row.keyword]));
 		return rows.map(row => ({
@@ -212,12 +213,12 @@ const manufacturers: EntityDef = {
 	create: async values => {
 		const id = await withConnection(async tx => {
 			await tx.$executeRaw`
-				INSERT INTO oc_manufacturer (name, image, sort_order, noindex)
+				INSERT INTO ${T.manufacturer} (name, image, sort_order, noindex)
 				VALUES (${values.name}, ${values.image ?? ''}, ${Number(values.sortOrder || 0)}, ${values.indexable === '0' ? 0 : 1})`;
 			const id = await lastInsertId(tx);
-			await tx.$executeRaw`INSERT IGNORE INTO oc_manufacturer_to_store (manufacturer_id, store_id) VALUES (${id}, ${STORE_ID})`;
+			await tx.$executeRaw`INSERT IGNORE INTO ${T.manufacturer_to_store} (manufacturer_id, store_id) VALUES (${id}, ${STORE_ID})`;
 			await tx.$executeRaw`
-				INSERT IGNORE INTO oc_manufacturer_description
+				INSERT IGNORE INTO ${T.manufacturer_description}
 					(manufacturer_id, language_id, description, description3, meta_description, meta_keyword, meta_title, meta_h1)
 				VALUES (${id}, ${LANGUAGE_ID}, ${values.description ?? ''}, '', ${values.metaDescription ?? ''}, '', ${values.metaTitle ?? ''}, ${values.metaH1 ?? ''})`;
 			return id;
@@ -227,17 +228,17 @@ const manufacturers: EntityDef = {
 	},
 	update: async (id, changed) => {
 		const sets = setSql(MANUFACTURER_SQL, changed, (key, value) => (key === 'sortOrder' || key === 'indexable' ? Number(value || 0) : value));
-		if (sets.length) await prisma.$executeRaw`UPDATE oc_manufacturer SET ${Prisma.join(sets)} WHERE manufacturer_id = ${id}`;
+		if (sets.length) await prisma.$executeRaw`UPDATE ${T.manufacturer} SET ${Prisma.join(sets)} WHERE manufacturer_id = ${id}`;
 		const descriptionSets = setSql(MANUFACTURER_DESCRIPTION_SQL, changed);
 		if (descriptionSets.length) {
 			// У цій таблиці OpenCart немає унікального ключа — INSERT IGNORE дублював би рядок
 			await prisma.$executeRaw`
-				INSERT INTO oc_manufacturer_description
+				INSERT INTO ${T.manufacturer_description}
 					(manufacturer_id, language_id, description, description3, meta_description, meta_keyword, meta_title, meta_h1)
 				SELECT ${id}, ${LANGUAGE_ID}, '', '', '', '', '', '' FROM DUAL
-				WHERE NOT EXISTS (SELECT 1 FROM oc_manufacturer_description WHERE manufacturer_id = ${id} AND language_id = ${LANGUAGE_ID})`;
+				WHERE NOT EXISTS (SELECT 1 FROM ${T.manufacturer_description} WHERE manufacturer_id = ${id} AND language_id = ${LANGUAGE_ID})`;
 			await prisma.$executeRaw`
-				UPDATE oc_manufacturer_description SET ${Prisma.join(descriptionSets)} WHERE manufacturer_id = ${id} AND language_id = ${LANGUAGE_ID}`;
+				UPDATE ${T.manufacturer_description} SET ${Prisma.join(descriptionSets)} WHERE manufacturer_id = ${id} AND language_id = ${LANGUAGE_ID}`;
 		}
 		if (changed.keyword) await setKeyword(prisma, `manufacturer_id=${id}`, changed.keyword);
 	},
@@ -251,7 +252,7 @@ const manufacturers: EntityDef = {
 const attributeGroups = async (ctx: Context) =>
 	cachedValue(ctx, 'attributeGroups', async () => {
 		const rows = await prisma.$queryRaw<Array<{ id: number; name: string }>>`
-			SELECT attribute_group_id AS id, name FROM oc_attribute_group_description WHERE language_id = ${LANGUAGE_ID}`;
+			SELECT attribute_group_id AS id, name FROM ${T.attribute_group_description} WHERE language_id = ${LANGUAGE_ID}`;
 		return new Map(rows.map(row => [lower(decodeText(row.name)), toNumber(row.id)]));
 	});
 
@@ -262,9 +263,9 @@ const ensureAttributeGroup = async (name: string, ctx: Context) => {
 	if (known) return known;
 	if (!ctx.options.createMissing) throw new AdminError(`Немає групи характеристик «${name}» (створення вимкнено)`);
 	const id = await withConnection(async tx => {
-		await tx.$executeRaw`INSERT INTO oc_attribute_group (sort_order) VALUES (0)`;
+		await tx.$executeRaw`INSERT INTO ${T.attribute_group} (sort_order) VALUES (0)`;
 		const id = await lastInsertId(tx);
-		await tx.$executeRaw`INSERT INTO oc_attribute_group_description (attribute_group_id, language_id, name) VALUES (${id}, ${LANGUAGE_ID}, ${name})`;
+		await tx.$executeRaw`INSERT INTO ${T.attribute_group_description} (attribute_group_id, language_id, name) VALUES (${id}, ${LANGUAGE_ID}, ${name})`;
 		return id;
 	});
 	groups.set(lower(name), id);
@@ -288,12 +289,12 @@ const attributes: EntityDef = {
 	load: async () => {
 		const rows = await prisma.$queryRaw<Array<{ id: number; name: string | null; groupName: string | null; sortOrder: number; products: bigint }>>`
 			SELECT a.attribute_id AS id, ad.name, agd.name AS groupName, a.sort_order AS sortOrder, COALESCE(pc.products, 0) AS products
-			FROM oc_attribute a
+			FROM ${T.attribute} a
 			LEFT JOIN (
-				SELECT attribute_id, COUNT(*) AS products FROM oc_product_attribute WHERE language_id = ${LANGUAGE_ID} GROUP BY attribute_id
+				SELECT attribute_id, COUNT(*) AS products FROM ${T.product_attribute} WHERE language_id = ${LANGUAGE_ID} GROUP BY attribute_id
 			) pc ON pc.attribute_id = a.attribute_id
-			LEFT JOIN oc_attribute_description ad ON ad.attribute_id = a.attribute_id AND ad.language_id = ${LANGUAGE_ID}
-			LEFT JOIN oc_attribute_group_description agd ON agd.attribute_group_id = a.attribute_group_id AND agd.language_id = ${LANGUAGE_ID}
+			LEFT JOIN ${T.attribute_description} ad ON ad.attribute_id = a.attribute_id AND ad.language_id = ${LANGUAGE_ID}
+			LEFT JOIN ${T.attribute_group_description} agd ON agd.attribute_group_id = a.attribute_group_id AND agd.language_id = ${LANGUAGE_ID}
 			ORDER BY agd.name, a.sort_order, ad.name`;
 		return rows.map(row => ({
 			id: toNumber(row.id),
@@ -317,24 +318,24 @@ const attributes: EntityDef = {
 	create: async (values, ctx) => {
 		const groupId = await ensureAttributeGroup(values.group ?? '', ctx);
 		return withConnection(async tx => {
-			await tx.$executeRaw`INSERT INTO oc_attribute (attribute_group_id, sort_order) VALUES (${groupId}, ${Number(values.sortOrder || 0)})`;
+			await tx.$executeRaw`INSERT INTO ${T.attribute} (attribute_group_id, sort_order) VALUES (${groupId}, ${Number(values.sortOrder || 0)})`;
 			const id = await lastInsertId(tx);
-			await tx.$executeRaw`INSERT INTO oc_attribute_description (attribute_id, language_id, name) VALUES (${id}, ${LANGUAGE_ID}, ${values.name})`;
+			await tx.$executeRaw`INSERT INTO ${T.attribute_description} (attribute_id, language_id, name) VALUES (${id}, ${LANGUAGE_ID}, ${values.name})`;
 			return id;
 		});
 	},
 	update: async (id, changed, _all, ctx) => {
 		if (changed.name !== undefined) {
 			await prisma.$executeRaw`
-				INSERT INTO oc_attribute_description (attribute_id, language_id, name) VALUES (${id}, ${LANGUAGE_ID}, ${changed.name})
+				INSERT INTO ${T.attribute_description} (attribute_id, language_id, name) VALUES (${id}, ${LANGUAGE_ID}, ${changed.name})
 				ON DUPLICATE KEY UPDATE name = VALUES(name)`;
 		}
 		if (changed.group !== undefined) {
 			const groupId = await ensureAttributeGroup(changed.group, ctx);
-			await prisma.$executeRaw`UPDATE oc_attribute SET attribute_group_id = ${groupId} WHERE attribute_id = ${id}`;
+			await prisma.$executeRaw`UPDATE ${T.attribute} SET attribute_group_id = ${groupId} WHERE attribute_id = ${id}`;
 		}
 		if (changed.sortOrder !== undefined)
-			await prisma.$executeRaw`UPDATE oc_attribute SET sort_order = ${Number(changed.sortOrder || 0)} WHERE attribute_id = ${id}`;
+			await prisma.$executeRaw`UPDATE ${T.attribute} SET sort_order = ${Number(changed.sortOrder || 0)} WHERE attribute_id = ${id}`;
 	},
 	after: invalidateCatalog,
 };
@@ -344,7 +345,7 @@ const attributes: EntityDef = {
 const filterGroups = async (ctx: Context) =>
 	cachedValue(ctx, 'filterGroups', async () => {
 		const rows = await prisma.$queryRaw<Array<{ id: number; name: string }>>`
-			SELECT filter_group_id AS id, name FROM oc_filter_group_description WHERE language_id = ${LANGUAGE_ID}`;
+			SELECT filter_group_id AS id, name FROM ${T.filter_group_description} WHERE language_id = ${LANGUAGE_ID}`;
 		return new Map(rows.map(row => [lower(decodeText(row.name)), toNumber(row.id)]));
 	});
 
@@ -353,9 +354,9 @@ export const ensureFilterGroup = async (name: string, createMissing: boolean, ca
 	if (known) return known;
 	if (!createMissing) throw new AdminError(`Немає групи фільтрів «${name}» (створення вимкнено)`);
 	const id = await withConnection(async tx => {
-		await tx.$executeRaw`INSERT INTO oc_filter_group (sort_order) VALUES (0)`;
+		await tx.$executeRaw`INSERT INTO ${T.filter_group} (sort_order) VALUES (0)`;
 		const id = await lastInsertId(tx);
-		await tx.$executeRaw`INSERT INTO oc_filter_group_description (filter_group_id, language_id, name) VALUES (${id}, ${LANGUAGE_ID}, ${name})`;
+		await tx.$executeRaw`INSERT INTO ${T.filter_group_description} (filter_group_id, language_id, name) VALUES (${id}, ${LANGUAGE_ID}, ${name})`;
 		return id;
 	});
 	cache.set(lower(name), id);
@@ -378,10 +379,10 @@ const filters: EntityDef = {
 	load: async () => {
 		const rows = await prisma.$queryRaw<Array<{ id: number; name: string | null; groupName: string | null; sortOrder: number; products: bigint }>>`
 			SELECT f.filter_id AS id, fd.name, fgd.name AS groupName, f.sort_order AS sortOrder, COALESCE(pc.products, 0) AS products
-			FROM oc_filter f
-			LEFT JOIN (SELECT filter_id, COUNT(*) AS products FROM oc_product_filter GROUP BY filter_id) pc ON pc.filter_id = f.filter_id
-			LEFT JOIN oc_filter_description fd ON fd.filter_id = f.filter_id AND fd.language_id = ${LANGUAGE_ID}
-			LEFT JOIN oc_filter_group_description fgd ON fgd.filter_group_id = f.filter_group_id AND fgd.language_id = ${LANGUAGE_ID}
+			FROM ${T.filter} f
+			LEFT JOIN (SELECT filter_id, COUNT(*) AS products FROM ${T.product_filter} GROUP BY filter_id) pc ON pc.filter_id = f.filter_id
+			LEFT JOIN ${T.filter_description} fd ON fd.filter_id = f.filter_id AND fd.language_id = ${LANGUAGE_ID}
+			LEFT JOIN ${T.filter_group_description} fgd ON fgd.filter_group_id = f.filter_group_id AND fgd.language_id = ${LANGUAGE_ID}
 			ORDER BY fgd.name, f.sort_order, fd.name`;
 		return rows.map(row => ({
 			id: toNumber(row.id),
@@ -405,23 +406,23 @@ const filters: EntityDef = {
 	create: async (values, ctx) => {
 		const groupId = await ensureFilterGroup(values.group, ctx.options.createMissing, await filterGroups(ctx));
 		return withConnection(async tx => {
-			await tx.$executeRaw`INSERT INTO oc_filter (filter_group_id, sort_order) VALUES (${groupId}, ${Number(values.sortOrder || 0)})`;
+			await tx.$executeRaw`INSERT INTO ${T.filter} (filter_group_id, sort_order) VALUES (${groupId}, ${Number(values.sortOrder || 0)})`;
 			const id = await lastInsertId(tx);
 			await tx.$executeRaw`
-				INSERT INTO oc_filter_description (filter_id, language_id, filter_group_id, name) VALUES (${id}, ${LANGUAGE_ID}, ${groupId}, ${values.name})`;
+				INSERT INTO ${T.filter_description} (filter_id, language_id, filter_group_id, name) VALUES (${id}, ${LANGUAGE_ID}, ${groupId}, ${values.name})`;
 			return id;
 		});
 	},
 	update: async (id, changed, _all, ctx) => {
 		if (changed.group !== undefined) {
 			const groupId = await ensureFilterGroup(changed.group, ctx.options.createMissing, await filterGroups(ctx));
-			await prisma.$executeRaw`UPDATE oc_filter SET filter_group_id = ${groupId} WHERE filter_id = ${id}`;
-			await prisma.$executeRaw`UPDATE oc_filter_description SET filter_group_id = ${groupId} WHERE filter_id = ${id}`;
+			await prisma.$executeRaw`UPDATE ${T.filter} SET filter_group_id = ${groupId} WHERE filter_id = ${id}`;
+			await prisma.$executeRaw`UPDATE ${T.filter_description} SET filter_group_id = ${groupId} WHERE filter_id = ${id}`;
 		}
 		if (changed.name !== undefined)
-			await prisma.$executeRaw`UPDATE oc_filter_description SET name = ${changed.name} WHERE filter_id = ${id} AND language_id = ${LANGUAGE_ID}`;
+			await prisma.$executeRaw`UPDATE ${T.filter_description} SET name = ${changed.name} WHERE filter_id = ${id} AND language_id = ${LANGUAGE_ID}`;
 		if (changed.sortOrder !== undefined)
-			await prisma.$executeRaw`UPDATE oc_filter SET sort_order = ${Number(changed.sortOrder || 0)} WHERE filter_id = ${id}`;
+			await prisma.$executeRaw`UPDATE ${T.filter} SET sort_order = ${Number(changed.sortOrder || 0)} WHERE filter_id = ${id}`;
 	},
 	after: invalidateCatalog,
 };
@@ -431,7 +432,7 @@ const filters: EntityDef = {
 /** Товар за ID або артикулом / моделлю */
 const productLookup = async (ctx: Context) =>
 	cachedValue(ctx, 'products', async () => {
-		const rows = await prisma.$queryRaw<Array<{ id: number; sku: string; model: string }>>`SELECT product_id AS id, sku, model FROM oc_product`;
+		const rows = await prisma.$queryRaw<Array<{ id: number; sku: string; model: string }>>`SELECT product_id AS id, sku, model FROM ${T.product}`;
 		const ids = new Set(rows.map(row => toNumber(row.id)));
 		const bySku = new Map<string, number[]>();
 		for (const row of rows) {
@@ -481,8 +482,8 @@ const reviews: EntityDef = {
 			}>
 		>`
 			SELECT r.review_id AS id, r.product_id AS productId, pd.name, r.author, r.text, r.rating, r.status, CAST(r.date_added AS CHAR) AS dateAdded
-			FROM oc_review r
-			LEFT JOIN oc_product_description pd ON pd.product_id = r.product_id AND pd.language_id = ${LANGUAGE_ID}
+			FROM ${T.review} r
+			LEFT JOIN ${T.product_description} pd ON pd.product_id = r.product_id AND pd.language_id = ${LANGUAGE_ID}
 			ORDER BY r.review_id`;
 		return rows.map(row => ({
 			id: toNumber(row.id),
@@ -513,14 +514,14 @@ const reviews: EntityDef = {
 		withConnection(async tx => {
 			const date = values.dateAdded || nowText();
 			await tx.$executeRaw`
-				INSERT INTO oc_review (product_id, customer_id, author, text, rating, status, date_added, date_modified)
+				INSERT INTO ${T.review} (product_id, customer_id, author, text, rating, status, date_added, date_modified)
 				VALUES (${Number(values.product)}, 0, ${values.author}, ${values.text}, ${Number(values.rating || 5)}, ${values.status === '0' ? 0 : 1}, ${date}, ${date})`;
 			return lastInsertId(tx);
 		}),
 	update: async (id, changed) => {
 		const sets = setSql(REVIEW_SQL, changed, (key, value) => (['product', 'rating', 'status'].includes(key) ? Number(value || 0) : value || null));
 		if (sets.length)
-			await prisma.$executeRaw`UPDATE oc_review SET ${Prisma.join([...sets, Prisma.sql`date_modified = NOW()`])} WHERE review_id = ${id}`;
+			await prisma.$executeRaw`UPDATE ${T.review} SET ${Prisma.join([...sets, Prisma.sql`date_modified = NOW()`])} WHERE review_id = ${id}`;
 	},
 	filter: (record, filters) =>
 		inDates(record.values.dateAdded, filters) && (!filters.status || record.values.status === (filters.status === 'on' ? '1' : '0')),
@@ -572,8 +573,8 @@ const customers: EntityDef = {
 			}>
 		>`
 			SELECT c.customer_id AS id, c.firstname, c.lastname, c.email, c.telephone, c.status, c.newsletter, CAST(c.date_added AS CHAR) AS dateAdded,
-				(SELECT COUNT(*) FROM oc_order o WHERE o.customer_id = c.customer_id) AS orders
-			FROM oc_customer c ORDER BY c.customer_id`;
+				(SELECT COUNT(*) FROM ${T.order} o WHERE o.customer_id = c.customer_id) AS orders
+			FROM ${T.customer} c ORDER BY c.customer_id`;
 		return rows.map(row => ({
 			id: toNumber(row.id),
 			values: {
@@ -609,7 +610,7 @@ const customers: EntityDef = {
 		const settings = await getShopSettings();
 		return withConnection(async tx => {
 			await tx.$executeRaw`
-				INSERT INTO oc_customer SET customer_group_id = ${settings.customerGroupId}, store_id = ${STORE_ID}, language_id = ${LANGUAGE_ID},
+				INSERT INTO ${T.customer} SET customer_group_id = ${settings.customerGroupId}, store_id = ${STORE_ID}, language_id = ${LANGUAGE_ID},
 					firstname = ${values.firstname ?? ''}, lastname = ${values.lastname ?? ''}, email = ${values.email ?? ''},
 					telephone = ${values.telephone ?? ''}, fax = '', password = '', salt = '', cart = '', wishlist = '',
 					newsletter = ${values.newsletter === '1' ? 1 : 0}, address_id = 0, custom_field = '', ip = '', status = ${values.status === '0' ? 0 : 1},
@@ -621,7 +622,7 @@ const customers: EntityDef = {
 		const sets = setSql(CUSTOMER_SQL, changed, (key, value) =>
 			key === 'status' || key === 'newsletter' ? Number(value || 0) : key === 'dateAdded' ? value || null : value
 		);
-		if (sets.length) await prisma.$executeRaw`UPDATE oc_customer SET ${Prisma.join(sets)} WHERE customer_id = ${id}`;
+		if (sets.length) await prisma.$executeRaw`UPDATE ${T.customer} SET ${Prisma.join(sets)} WHERE customer_id = ${id}`;
 	},
 	filter: (record, filters) =>
 		inDates(record.values.dateAdded, filters) && (!filters.status || record.values.status === (filters.status === 'on' ? '1' : '0')),
@@ -632,7 +633,7 @@ const customers: EntityDef = {
 const statusIdOf = async (value: string, ctx: Context) => {
 	const options = await cachedValue(ctx, 'orderStatuses', async () => {
 		const rows = await prisma.$queryRaw<Array<{ id: number; name: string }>>`
-			SELECT order_status_id AS id, name FROM oc_order_status WHERE language_id = ${LANGUAGE_ID}`;
+			SELECT order_status_id AS id, name FROM ${T.order_status} WHERE language_id = ${LANGUAGE_ID}`;
 		return rows.map(row => ({ id: toNumber(row.id), name: decodeText(row.name) }));
 	});
 	const text = value.trim();
@@ -654,9 +655,9 @@ const orderStatus: EntityDef = {
 		await ensureSiteTables();
 		const rows = await prisma.$queryRaw<Array<{ id: number; status: string | null; waybill: string | null }>>`
 			SELECT o.order_id AS id, os.name AS status, s.number AS waybill
-			FROM oc_order o
-			LEFT JOIN oc_order_status os ON os.order_status_id = o.order_status_id AND os.language_id = ${LANGUAGE_ID}
-			LEFT JOIN klip_order_shipment s ON s.order_id = o.order_id
+			FROM ${T.order} o
+			LEFT JOIN ${T.order_status} os ON os.order_status_id = o.order_status_id AND os.language_id = ${LANGUAGE_ID}
+			LEFT JOIN ${A.order_shipment} s ON s.order_id = o.order_id
 			WHERE o.order_status_id > 0`;
 		return rows.map(row => ({
 			id: toNumber(row.id),
@@ -676,7 +677,7 @@ const orderStatus: EntityDef = {
 	update: async (id, changed, all, ctx) => {
 		const status = await statusIdOf(changed.status ?? all.status ?? '', ctx).catch(() => null);
 		const comment = [changed.comment ?? '', changed.waybill ? `ЕН: ${changed.waybill}` : ''].filter(Boolean).join('\n');
-		const [current] = await prisma.$queryRaw<Array<{ statusId: number }>>`SELECT order_status_id AS statusId FROM oc_order WHERE order_id = ${id}`;
+		const [current] = await prisma.$queryRaw<Array<{ statusId: number }>>`SELECT order_status_id AS statusId FROM ${T.order} WHERE order_id = ${id}`;
 		await setOrderStatus(id, status?.id ?? toNumber(current?.statusId), comment);
 	},
 	noCreateMessage: 'Замовлення не знайдено',
@@ -737,18 +738,18 @@ const orders: EntityDef = {
 				SELECT o.order_id AS id, CAST(o.date_added AS CHAR) AS dateAdded, os.name AS status, o.order_status_id AS statusId, o.firstname, o.lastname, o.telephone, o.email,
 					o.shipping_city AS city, o.shipping_address_1 AS address, o.shipping_method AS shipping, o.payment_method AS payment, o.comment, o.total,
 					pay.status AS paymentStatus, d.carrier, o.shipping_code AS shippingCode, s.number AS waybill
-				FROM oc_order o
-				LEFT JOIN oc_order_status os ON os.order_status_id = o.order_status_id AND os.language_id = ${LANGUAGE_ID}
-				LEFT JOIN klip_order_payment pay ON pay.order_id = o.order_id
-				LEFT JOIN klip_order_delivery d ON d.order_id = o.order_id
-				LEFT JOIN klip_order_shipment s ON s.order_id = o.order_id
+				FROM ${T.order} o
+				LEFT JOIN ${T.order_status} os ON os.order_status_id = o.order_status_id AND os.language_id = ${LANGUAGE_ID}
+				LEFT JOIN ${A.order_payment} pay ON pay.order_id = o.order_id
+				LEFT JOIN ${A.order_delivery} d ON d.order_id = o.order_id
+				LEFT JOIN ${A.order_shipment} s ON s.order_id = o.order_id
 				WHERE o.order_status_id > 0
 				ORDER BY o.order_id DESC`,
 			prisma.$queryRaw<
 				Array<{ orderId: number; productId: number; sku: string | null; model: string; name: string; quantity: number; price: Prisma.Decimal }>
 			>`
 				SELECT op.order_id AS orderId, op.product_id AS productId, p.sku, op.model, op.name, op.quantity, op.price
-				FROM oc_order_product op LEFT JOIN oc_product p ON p.product_id = op.product_id
+				FROM ${T.order_product} op LEFT JOIN ${T.product} p ON p.product_id = op.product_id
 				ORDER BY op.order_product_id`,
 		]);
 		const itemsOf = new Map<number, typeof items>();
@@ -832,7 +833,7 @@ const orders: EntityDef = {
 		const date = values.dateAdded || nowText();
 		return withConnection(async tx => {
 			await tx.$executeRaw`
-				INSERT INTO oc_order SET ${explicitId ? Prisma.sql`order_id = ${explicitId},` : Prisma.empty}
+				INSERT INTO ${T.order} SET ${explicitId ? Prisma.sql`order_id = ${explicitId},` : Prisma.empty}
 					invoice_no = 0, invoice_prefix = ${settings.invoicePrefix}, novaposhta_cn_number = '', novaposhta_cn_ref = '',
 					store_id = ${STORE_ID}, store_name = '', store_url = '', customer_id = 0, customer_group_id = ${settings.customerGroupId},
 					firstname = ${values.firstname ?? ''}, lastname = ${values.lastname ?? ''}, email = ${values.email ?? ''},
@@ -855,13 +856,13 @@ const orders: EntityDef = {
 			const orderId = explicitId ?? (await lastInsertId(tx));
 			for (const line of lines) {
 				await tx.$executeRaw`
-					INSERT INTO oc_order_product SET order_id = ${orderId}, product_id = ${line.productId}, name = ${line.name}, model = ${line.model},
+					INSERT INTO ${T.order_product} SET order_id = ${orderId}, product_id = ${line.productId}, name = ${line.name}, model = ${line.model},
 						quantity = ${line.quantity}, price = ${line.price}, total = ${line.price * line.quantity}, tax = 0, reward = 0`;
 			}
 			await tx.$executeRaw`
-				INSERT INTO oc_order_total (order_id, code, title, value, sort_order) VALUES (${orderId}, 'total', 'Разом', ${total}, 9)`;
+				INSERT INTO ${T.order_total} (order_id, code, title, value, sort_order) VALUES (${orderId}, 'total', 'Разом', ${total}, 9)`;
 			await tx.$executeRaw`
-				INSERT INTO oc_order_history (order_id, order_status_id, notify, comment, date_added) VALUES (${orderId}, ${statusId}, 0, 'Імпорт', ${date})`;
+				INSERT INTO ${T.order_history} (order_id, order_status_id, notify, comment, date_added) VALUES (${orderId}, ${statusId}, 0, 'Імпорт', ${date})`;
 			return orderId;
 		});
 	},

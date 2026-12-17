@@ -1,5 +1,5 @@
 /**
- * Текстові сторінки сайту (klip_page). Відкриваються за адресою /<slug>.
+ * Текстові сторінки сайту (app_page). Відкриваються за адресою /<slug>.
  * У тексті можна вставляти блоки [contacts] і [requisites] та значення з налаштувань:
  * {company_name}, {phone}, {email}, {min_order_sum}, {free_shipping_from}.
  */
@@ -10,12 +10,14 @@ import { ensureSiteTables } from './schema';
 import { bool, int, KEYWORD_PATTERN, slugify, str } from './admin/common';
 import { fromDbTimeOrNull } from './dbTime';
 import type { MenuItem, SitePage } from '@/types/site';
+import { T, A } from '@/server/tables';
 
 // Адреси, які вже зайняті розділами сайту
 const RESERVED_SLUGS = new Set([
 	'admin',
 	'api',
 	'categories',
+	'install',
 	'checkout',
 	'search',
 	'uploads',
@@ -61,18 +63,18 @@ const DEFAULT_PAGES = [
 
 let seeded: Promise<void> | null = null;
 
-/** Один раз створює початкові сторінки (позначка в klip_setting, щоб видалені не з’являлися знову) */
+/** Один раз створює початкові сторінки (позначка в app_setting, щоб видалені не з’являлися знову) */
 const ensurePages = () => {
 	seeded ??= (async () => {
 		await ensureSiteTables();
-		const flag = await prisma.$queryRaw<Array<{ name: string }>>`SELECT name FROM klip_setting WHERE name = 'pagesSeeded'`;
+		const flag = await prisma.$queryRaw<Array<{ name: string }>>`SELECT name FROM ${A.setting} WHERE name = 'pagesSeeded'`;
 		if (flag.length) return;
 		for (const page of DEFAULT_PAGES) {
 			await prisma.$executeRaw`
-				INSERT IGNORE INTO klip_page (slug, title, content, status, show_in_menu, sort_order, created_at, updated_at)
+				INSERT IGNORE INTO ${A.page} (slug, title, content, status, show_in_menu, sort_order, created_at, updated_at)
 				VALUES (${page.slug}, ${page.title}, ${page.content}, 1, 1, ${page.sortOrder}, NOW(), NOW())`;
 		}
-		await prisma.$executeRaw`INSERT IGNORE INTO klip_setting (name, value) VALUES ('pagesSeeded', '1')`;
+		await prisma.$executeRaw`INSERT IGNORE INTO ${A.setting} (name, value) VALUES ('pagesSeeded', '1')`;
 	})().catch(error => {
 		seeded = null;
 		throw error;
@@ -111,7 +113,7 @@ const loadPages = async () => {
 	const rows = await prisma.$queryRaw<PageRow[]>`
 		SELECT page_id AS id, slug, title, content, meta_title AS metaTitle, meta_description AS metaDescription,
 			status, show_in_menu AS showInMenu, sort_order AS sortOrder, updated_at AS updatedAt
-		FROM klip_page ORDER BY sort_order, title`;
+		FROM ${A.page} ORDER BY sort_order, title`;
 	return rows.map(toPage);
 };
 
@@ -146,10 +148,10 @@ export const savePage = async (id: number | null, body: Record<string, unknown>)
 	if (RESERVED_SLUGS.has(slug)) throw new AdminError(`Адреса «${slug}» зайнята розділом сайту`);
 
 	const taken = await prisma.$queryRaw<Array<{ id: number }>>`
-		SELECT page_id AS id FROM klip_page WHERE slug = ${slug} AND page_id <> ${id ?? 0} LIMIT 1`;
+		SELECT page_id AS id FROM ${A.page} WHERE slug = ${slug} AND page_id <> ${id ?? 0} LIMIT 1`;
 	if (taken.length) throw new AdminError(`Сторінка з адресою «${slug}» вже є`, 409);
 	// Адреса не повинна збігатися з SEO-адресою товару чи категорії (на них ведуть старі посилання)
-	const keyword = await prisma.$queryRaw<Array<{ query: string }>>`SELECT query FROM oc_seo_url WHERE keyword = ${slug} LIMIT 1`;
+	const keyword = await prisma.$queryRaw<Array<{ query: string }>>`SELECT query FROM ${T.seo_url} WHERE keyword = ${slug} LIMIT 1`;
 	if (keyword.length) throw new AdminError(`Адреса «${slug}» вже використовується (${keyword[0].query})`, 409);
 
 	const content = str(body.content, 500_000, 'Текст');
@@ -162,16 +164,16 @@ export const savePage = async (id: number | null, body: Record<string, unknown>)
 	let pageId = id;
 	if (pageId) {
 		const updated = await prisma.$executeRaw`
-			UPDATE klip_page SET slug = ${slug}, title = ${title}, content = ${content}, meta_title = ${metaTitle},
+			UPDATE ${A.page} SET slug = ${slug}, title = ${title}, content = ${content}, meta_title = ${metaTitle},
 				meta_description = ${metaDescription}, status = ${status}, show_in_menu = ${showInMenu}, sort_order = ${sortOrder},
 				updated_at = NOW()
 			WHERE page_id = ${pageId}`;
 		if (!updated) throw new AdminError('Сторінку не знайдено', 404);
 	} else {
 		await prisma.$executeRaw`
-			INSERT INTO klip_page (slug, title, content, meta_title, meta_description, status, show_in_menu, sort_order, created_at, updated_at)
+			INSERT INTO ${A.page} (slug, title, content, meta_title, meta_description, status, show_in_menu, sort_order, created_at, updated_at)
 			VALUES (${slug}, ${title}, ${content}, ${metaTitle}, ${metaDescription}, ${status}, ${showInMenu}, ${sortOrder}, NOW(), NOW())`;
-		const [row] = await prisma.$queryRaw<Array<{ id: number }>>`SELECT page_id AS id FROM klip_page WHERE slug = ${slug}`;
+		const [row] = await prisma.$queryRaw<Array<{ id: number }>>`SELECT page_id AS id FROM ${A.page} WHERE slug = ${slug}`;
 		pageId = Number(row.id);
 	}
 	invalidateCache('site');
@@ -179,6 +181,6 @@ export const savePage = async (id: number | null, body: Record<string, unknown>)
 };
 
 export const deletePage = async (id: number) => {
-	await prisma.$executeRaw`DELETE FROM klip_page WHERE page_id = ${id}`;
+	await prisma.$executeRaw`DELETE FROM ${A.page} WHERE page_id = ${id}`;
 	invalidateCache('site');
 };

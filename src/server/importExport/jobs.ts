@@ -16,14 +16,14 @@ export interface ImportRequest {
 	profileName?: string;
 }
 
-const store = globalThis as unknown as { klipImportJob?: ImportJob };
+const store = globalThis as unknown as { storeImportJob?: ImportJob };
 
-export const getImportJob = () => store.klipImportJob ?? null;
+export const getImportJob = () => store.storeImportJob ?? null;
 const active = (job: ImportJob | undefined) => job && (job.status === 'running' || job.status === 'paused');
 
 /** Зупинка: поточний товар (або пачка) дописується, решта — ні. Вже записане не відкочується */
 export const cancelImport = () => {
-	const job = store.klipImportJob;
+	const job = store.storeImportJob;
 	if (!active(job)) throw new AdminError('Немає імпорту, що виконується', 409);
 	job!.cancelRequested = true;
 	job!.pauseRequested = false;
@@ -33,7 +33,7 @@ export const cancelImport = () => {
 
 /** Пауза / продовження */
 export const pauseImport = (pause: boolean) => {
-	const job = store.klipImportJob;
+	const job = store.storeImportJob;
 	if (!active(job)) throw new AdminError('Немає імпорту, що виконується', 409);
 	job!.pauseRequested = pause;
 	job!.status = pause ? 'paused' : 'running';
@@ -71,7 +71,7 @@ const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 
 /** Запуск у фоні; done — проміс завершення (для автозавдань) */
 export const startImport = async (request: ImportRequest, user: string): Promise<{ job: ImportJob; done: Promise<ImportJob> }> => {
-	if (active(store.klipImportJob)) throw new AdminError('Вже виконується інший імпорт — дочекайтеся його завершення', 409);
+	if (active(store.storeImportJob)) throw new AdminError('Вже виконується інший імпорт — дочекайтеся його завершення', 409);
 	const job: ImportJob = {
 		id: randomUUID(),
 		entity: request.settings.entity,
@@ -94,13 +94,13 @@ export const startImport = async (request: ImportRequest, user: string): Promise
 		label: resolveLabel(request.settings.options.label ?? '', request.profileName),
 	};
 	// Слот займаємо одразу, поки файл аналізується
-	store.klipImportJob = job;
+	store.storeImportJob = job;
 
 	let planned: Awaited<ReturnType<typeof plan>>;
 	try {
 		planned = await plan(request);
 	} catch (error) {
-		store.klipImportJob = undefined;
+		store.storeImportJob = undefined;
 		throw error;
 	}
 	job.total = planned.rows.length;

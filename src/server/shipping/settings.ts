@@ -1,5 +1,5 @@
 /**
- * Налаштування поштових служб (klip_setting, ключ «shipping»).
+ * Налаштування поштових служб (app_setting, ключ «shipping»).
  * API-ключі та токени зберігаються в базі й ніколи не віддаються в браузер — лише останні 4 символи.
  */
 import prisma from '../../../prisma/lib/prisma';
@@ -8,6 +8,7 @@ import { ensureSiteTables } from '../schema';
 import { AdminError } from '../adminAuth';
 import { bool, str } from '../admin/common';
 import type { NovaPoshtaSettings, NpSyncStatus, ShippingSettings, ShippingSettingsView, UkrposhtaSettings } from '@/types/shipping';
+import { A } from '@/server/tables';
 
 const KEY = 'shipping';
 
@@ -64,12 +65,12 @@ const merge = <T extends object>(defaults: T, saved: unknown): T => {
 
 export const getShippingSettings = cached('site', async (): Promise<ShippingSettings> => {
 	await ensureSiteTables();
-	const rows = await prisma.$queryRaw<Array<{ value: string }>>`SELECT value FROM klip_setting WHERE name = ${KEY}`;
+	const rows = await prisma.$queryRaw<Array<{ value: string }>>`SELECT value FROM ${A.setting} WHERE name = ${KEY}`;
 	let saved: Partial<ShippingSettings> = {};
 	try {
 		saved = rows[0] ? JSON.parse(rows[0].value) : {};
 	} catch {
-		console.error('klip_setting.shipping is not valid JSON — using defaults');
+		console.error('app_setting.shipping is not valid JSON — using defaults');
 	}
 	return {
 		novaposhta: merge(DEFAULT_SHIPPING.novaposhta, saved.novaposhta),
@@ -80,7 +81,7 @@ export const getShippingSettings = cached('site', async (): Promise<ShippingSett
 const store = async (settings: ShippingSettings) => {
 	await ensureSiteTables();
 	await prisma.$executeRaw`
-		INSERT INTO klip_setting (name, value) VALUES (${KEY}, ${JSON.stringify(settings)})
+		INSERT INTO ${A.setting} (name, value) VALUES (${KEY}, ${JSON.stringify(settings)})
 		ON DUPLICATE KEY UPDATE value = VALUES(value)`;
 	invalidateCache('site');
 };
