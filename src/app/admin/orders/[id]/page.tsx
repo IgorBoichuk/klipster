@@ -6,6 +6,8 @@ import { Alert, Button, buttonClass, Card, Field, inputClass, PageHeader, Spinne
 import { cn, formatDateTime, formatPrice } from '@/config';
 import { OrderStatusSelect } from '@/shared/admin/OrderStatusSelect';
 import { CarrierBadge } from '@/shared/admin/CarrierBadge';
+import { CopyText } from '@/shared/admin/CopyText';
+import { MessengerLinks } from '@/shared/admin/MessengerLinks';
 import { PaymentCard } from '@/shared/admin/PaymentCard';
 import { PaymentStatusBadge } from '@/shared/admin/PaymentBadge';
 import type { OrderDetails } from '@/types/orders';
@@ -280,9 +282,12 @@ const AdminOrder = ({ params }: { params: Promise<{ id: string }> }) => {
 							{order.lastname} {order.firstname}
 						</Row>
 						<Row label='Телефон'>
-							<a href={`tel:${order.telephone}`} className='underline'>
-								{order.telephone}
-							</a>
+							<span className='flex flex-wrap items-center gap-x-3 gap-y-1'>
+								<a href={`tel:${order.telephone}`} className='underline'>
+									{order.telephone}
+								</a>
+								<MessengerLinks phone={order.telephone} />
+							</span>
 						</Row>
 						{order.email && <Row label='Email'>{order.email}</Row>}
 						<Row label='Оплата'>{order.payment.methodName}</Row>
@@ -307,6 +312,13 @@ const AdminOrder = ({ params }: { params: Promise<{ id: string }> }) => {
 						) : (
 							<Row label='Адреса'>{order.shippingAddress}</Row>
 						)}
+						<Row label='ЕН'>
+							{order.shipment ? (
+								<CopyText value={order.shipment.number} className='font-semibold' />
+							) : (
+								<span className='text-slate-500'>ще не створена</span>
+							)}
+						</Row>
 					</div>
 				</Card>
 			</div>

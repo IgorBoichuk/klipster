@@ -12,17 +12,23 @@ interface NavItem {
 	href: string;
 	label: string;
 	exact?: boolean; // активний лише на цій адресі, не на вкладених
-	match?: RegExp; // активний на адресах, що підходять під шаблон (замість звичайного правила)
 	badge?: 'newOrders'; // лічильник біля назви
 	children?: NavItem[]; // пункт-група: розгортається, а не відкриває сторінку
 }
 
 const NAV: NavItem[] = [
 	{ href: '/admin/orders', label: 'Замовлення', badge: 'newOrders' },
-	{ href: '/admin/products', label: 'Товари' },
-	{ href: '/admin/categories', label: 'Категорії' },
-	{ href: '/admin/attributes', label: 'Характеристики' },
-	{ href: '/admin/import-export', label: 'Імпорт / експорт' },
+	{
+		href: '/admin/catalog',
+		label: 'Каталог',
+		children: [
+			{ href: '/admin/categories', label: 'Категорії' },
+			{ href: '/admin/products', label: 'Товари' },
+			{ href: '/admin/attributes', label: 'Характеристики' },
+			{ href: '/admin/import', label: 'Імпорт' },
+			{ href: '/admin/export', label: 'Експорт' },
+		],
+	},
 	{
 		href: '/admin/settings',
 		label: 'Налаштування',
@@ -48,17 +54,12 @@ const NAV: NavItem[] = [
 					{ href: '/admin/settings/payments/cod', label: 'При отриманні' },
 				],
 			},
-			{ href: '/admin/settings/checkbox', label: 'Чеки (Checkbox)' },
 			{
-				href: '/admin/pages',
-				label: 'Сторінки',
-				children: [
-					{ href: '/admin/pages', label: 'Усі сторінки', match: /^\/admin\/pages(\/(\d+|new))?$/ },
-					{ href: '/admin/pages/home', label: 'Головна сторінка' },
-					{ href: '/admin/pages/header', label: 'Хедер' },
-					{ href: '/admin/pages/footer', label: 'Футер' },
-				],
+				href: '/admin/settings/prro',
+				label: 'ПРРО',
+				children: [{ href: '/admin/settings/checkbox', label: 'Чеки (Checkbox)' }],
 			},
+			{ href: '/admin/pages', label: 'Сторінки' },
 			{ href: '/admin/users', label: 'Користувачі' },
 		],
 	},
@@ -68,11 +69,9 @@ const NAV: NavItem[] = [
 const isActive = (item: NavItem, pathname: string): boolean =>
 	item.children
 		? item.children.some(child => isActive(child, pathname))
-		: item.match
-			? item.match.test(pathname)
-			: item.exact
-				? pathname === item.href
-				: pathname === item.href || pathname.startsWith(`${item.href}/`);
+		: item.exact
+			? pathname === item.href
+			: pathname === item.href || pathname.startsWith(`${item.href}/`);
 
 /** Пункт меню; група розгортається кліком і відкрита, поки ви в її розділі */
 /** Кількість нових замовлень: раз на хвилину, при переходах і після зміни статусу */
