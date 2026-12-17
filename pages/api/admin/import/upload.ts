@@ -26,7 +26,7 @@ const readBody = (req: NextApiRequest) =>
 
 export default adminApi({
 	POST: async req => {
-		const token = storeUpload(await readBody(req), (firstParam(req.query.name) ?? 'file').slice(0, 200));
-		return analyzeSource(token, entityParam(firstParam(req.query.entity)), firstParam(req.query.xmlItemPath) || undefined);
+		const token = await storeUpload(await readBody(req), (firstParam(req.query.name) ?? 'file').slice(0, 200));
+		return analyzeSource(token, entityParam(firstParam(req.query.entity)), {});
 	},
 });

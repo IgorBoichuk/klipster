@@ -5,7 +5,7 @@
  * Фото, що вже лежать у папці image/ OpenCart, не переносяться й не змінюються.
  */
 import { createHash } from 'node:crypto';
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { access, mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { Prisma } from '@prisma/client';
 import prisma from '../../prisma/lib/prisma';
@@ -85,16 +85,26 @@ export const readStoredImage = async (segments: string[]) => {
 	}
 };
 
-/** Зберігає фото в папку категорії під унікальною назвою; повертає шлях для бази («/images/klipsy/x.webp») */
-export const saveImage = async (data: Buffer, folderName: string, baseName: string): Promise<string> => {
+const safeFolder = (folderName: string) => (SEGMENT.test(folderName) ? folderName : DEFAULT_FOLDER);
+const safeBase = (baseName: string) => slugify(baseName).slice(0, 80).replace(/-+$/, '') || 'foto';
+
+/**
+ * Зберігає фото в папку категорії під унікальною назвою; повертає шлях для бази («/images/klipsy/x.webp»).
+ * overwrite — перезаписати файл з такою самою назвою (браузери можуть ще якийсь час показувати старе фото з кешу).
+ */
+export const saveImage = async (data: Buffer, folderName: string, baseName: string, overwrite = false): Promise<string> => {
 	const extension = detectImageType(data);
 	if (!extension) throw new AdminError('Файл не є зображенням WebP, JPEG, PNG, AVIF чи GIF');
 	if (data.length > MAX_IMAGE_BYTES) throw new AdminError('Фото завелике (максимум 15 МБ)');
-	const folder = SEGMENT.test(folderName) ? folderName : DEFAULT_FOLDER;
+	const folder = safeFolder(folderName);
 	const directory = path.join(storageDir(), folder);
 	await mkdir(directory, { recursive: true });
 
-	const base = slugify(baseName).slice(0, 80).replace(/-+$/, '') || 'foto';
+	const base = safeBase(baseName);
+	if (overwrite) {
+		await writeFile(path.join(directory, `${base}.${extension}`), data);
+		return `${LOCAL_IMAGE_PREFIX}${folder}/${base}.${extension}`;
+	}
 	for (let attempt = 1; attempt < 1000; attempt++) {
 		const name = `${attempt === 1 ? base : `${base}-${attempt}`}.${extension}`;
 		try {
@@ -137,11 +147,60 @@ export const knownImageSources = async (urls: string[]): Promise<Map<string, str
 	return result;
 };
 
+/** Уже збережене фото з такою назвою в папці (будь-якого формату) */
+const findStored = async (folderName: string, baseName: string): Promise<string | null> => {
+	const folder = safeFolder(folderName);
+	const base = safeBase(baseName);
+	for (const extension of Object.keys(IMAGE_TYPES)) {
+		try {
+			await access(path.join(storageDir(), folder, `${base}.${extension}`));
+			return `${LOCAL_IMAGE_PREFIX}${folder}/${base}.${extension}`;
+		} catch {
+			// немає — шукаємо далі
+		}
+	}
+	return null;
+};
+
+/** Зменшує фото, щоб уміщалось у ширину × висоту (не збільшує); формат лишається той самий */
+const resizeImage = async (data: Buffer, maxWidth: number, maxHeight: number): Promise<Buffer> => {
+	if (!maxWidth && !maxHeight) return data;
+	const { default: sharp } = await import('sharp');
+	try {
+		return await sharp(data)
+			.rotate()
+			.resize({ width: maxWidth || undefined, height: maxHeight || undefined, fit: 'inside', withoutEnlargement: true })
+			.toBuffer();
+	} catch {
+		return data; // не вдалося обробити — зберігаємо як є
+	}
+};
+
+export interface DownloadOptions {
+	baseName?: string; // назва файлу (без розширення); інакше — з посилання
+	exists?: 'keep' | 'rename' | 'overwrite'; // файл з такою назвою вже є: взяти його / нова назва / перезаписати
+	maxWidth?: number;
+	maxHeight?: number;
+}
+
 /** Завантажує фото за посиланням у папку категорії й запам'ятовує, щоб не качати повторно */
-export const downloadImage = async (url: string, folder: string, fallbackName: string): Promise<string> => {
-	const { data, url: finalUrl } = await fetchPublic(url, { maxBytes: MAX_IMAGE_BYTES, timeoutMs: 60_000, what: 'Фото' });
-	if (!detectImageType(data)) throw new AdminError(`За посиланням не фото (підтримуються WebP, JPEG, PNG, AVIF, GIF): ${url.slice(0, 200)}`);
-	const stored = await saveImage(data, folder, baseNameOf(finalUrl) || fallbackName);
+export const downloadImage = async (url: string, folder: string, fallbackName: string, options: DownloadOptions = {}): Promise<string> => {
+	let requested: URL | null = null;
+	try {
+		requested = new URL(url);
+	} catch {
+		// перевірить fetchPublic
+	}
+	const plannedName = options.baseName || (requested ? baseNameOf(requested) : '') || fallbackName;
+	const existing = options.exists === 'keep' ? await findStored(folder, plannedName) : null;
+	let stored: string;
+	if (existing) stored = existing;
+	else {
+		const { data, url: finalUrl } = await fetchPublic(url, { maxBytes: MAX_IMAGE_BYTES, timeoutMs: 60_000, what: 'Фото' });
+		if (!detectImageType(data)) throw new AdminError(`За посиланням не фото (підтримуються WebP, JPEG, PNG, AVIF, GIF): ${url.slice(0, 200)}`);
+		const resized = await resizeImage(data, options.maxWidth ?? 0, options.maxHeight ?? 0);
+		stored = await saveImage(resized, folder, options.baseName || baseNameOf(finalUrl) || fallbackName, options.exists === 'overwrite');
+	}
 	await ensureSiteTables();
 	await prisma.$executeRaw`
 		INSERT INTO klip_image_source (url_hash, url, path, created_at) VALUES (${hashUrl(url)}, ${url}, ${stored}, NOW())

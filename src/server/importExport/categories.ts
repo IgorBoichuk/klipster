@@ -10,12 +10,24 @@ import { getCategoryForm, saveCategory } from '../admin/categories';
 import { imagePath, int, LANGUAGE_ID, slugify, str, STORE_ID, toNumber, uniqueKeyword } from '../admin/common';
 import { loadCategoryPaths, normalizePath, PATH_SEPARATOR } from './categoryPaths';
 import { parseBool, type Table, type XmlLayout } from './format';
+import { storeReport } from './report';
 import type { ProgressReporter } from './products';
-import type { ImportIssue, ImportOptions, ImportPreview } from '@/types/importExport';
+import type { ImportIssue, ImportOptions, ImportPreview, ReportRow } from '@/types/importExport';
 
 export type CategoryField =
-	| 'id' | 'path' | 'status' | 'sortOrder' | 'image' | 'description' | 'metaTitle' | 'metaDescription' | 'metaH1'
-	| 'keyword' | 'indexable' | 'productCount' | 'url';
+	| 'id'
+	| 'path'
+	| 'status'
+	| 'sortOrder'
+	| 'image'
+	| 'description'
+	| 'metaTitle'
+	| 'metaDescription'
+	| 'metaH1'
+	| 'keyword'
+	| 'indexable'
+	| 'productCount'
+	| 'url';
 
 export const CATEGORY_COLUMNS: Array<{ key: CategoryField; label: string; exportOnly?: boolean; numeric?: boolean }> = [
 	{ key: 'id', label: 'ID', numeric: true },
@@ -59,8 +71,16 @@ const loadCategoryStates = async (): Promise<Map<number, CategoryState>> => {
 	const [rows, keywords] = await Promise.all([
 		prisma.$queryRaw<
 			Array<{
-				id: number; status: number; sortOrder: number; image: string | null; description: string | null; metaTitle: string | null;
-				metaDescription: string | null; metaH1: string | null; noindex: number; products: bigint;
+				id: number;
+				status: number;
+				sortOrder: number;
+				image: string | null;
+				description: string | null;
+				metaTitle: string | null;
+				metaDescription: string | null;
+				metaH1: string | null;
+				noindex: number;
+				products: bigint;
 			}>
 		>`
 			SELECT c.category_id AS id, c.status, c.sort_order AS sortOrder, c.image, cd.description, cd.meta_title AS metaTitle,
@@ -97,7 +117,9 @@ const loadCategoryStates = async (): Promise<Map<number, CategoryState>> => {
 
 export const exportCategories = async (fields: string[] = []): Promise<{ headers: string[]; rows: string[][] }> => {
 	const columns = fields.length
-		? fields.map(key => CATEGORY_COLUMNS.find(column => column.key === key)).filter((column): column is (typeof CATEGORY_COLUMNS)[number] => Boolean(column))
+		? fields
+				.map(key => CATEGORY_COLUMNS.find(column => column.key === key))
+				.filter((column): column is (typeof CATEGORY_COLUMNS)[number] => Boolean(column))
 		: CATEGORY_COLUMNS;
 	const [states, paths] = await Promise.all([loadCategoryStates(), loadCategoryPaths()]);
 	// Порядок — як у дереві: батьки перед дітьми, тож файл можна одразу імпортувати назад
@@ -126,7 +148,10 @@ export const exportCategories = async (fields: string[] = []): Promise<{ headers
 
 // ---------- імпорт ----------
 
-type Editable = Pick<CategoryState, 'status' | 'sortOrder' | 'image' | 'description' | 'metaTitle' | 'metaDescription' | 'metaH1' | 'keyword' | 'indexable'>;
+type Editable = Pick<
+	CategoryState,
+	'status' | 'sortOrder' | 'image' | 'description' | 'metaTitle' | 'metaDescription' | 'metaH1' | 'keyword' | 'indexable'
+>;
 
 interface PlannedCategory {
 	line: number;
@@ -186,6 +211,7 @@ export const planCategoryImport = async (table: Table, options: ImportOptions): 
 	const samples: ImportPreview['samples'] = [];
 	const willCreate = new Set<string>();
 	const seen = new Map<string, number>();
+	const report: ReportRow[] = [];
 
 	for (const row of table.rows) {
 		const values: Partial<Record<CategoryField, string>> = {};
@@ -194,10 +220,19 @@ export const planCategoryImport = async (table: Table, options: ImportOptions): 
 			if (value === '' && options.skipEmpty && field !== 'id') continue;
 			values[field] = value;
 		}
+		const add = (action: ReportRow['action'], message: string, id: number | null = null, name = values.path ?? '') => {
+			if (report.length < 100_000) report.push({ line: row.line, action, id, name, message, values: values as Record<string, string> });
+		};
 		const fail = (message: string) => {
 			counts.errors++;
 			issues.push({ line: row.line, message });
+			add('error', message);
 		};
+		if (row.skip) {
+			counts.skipped++;
+			add('skip', row.skip);
+			continue;
+		}
 		try {
 			const path = values.path ? normalizePath(values.path) : '';
 			const editable = parseEditable(values);
@@ -220,6 +255,7 @@ export const planCategoryImport = async (table: Table, options: ImportOptions): 
 			if (!id) {
 				if (!options.createNew) {
 					counts.skipped++;
+					add('skip', 'Немає в базі — створення вимкнено');
 					continue;
 				}
 				if (!path) throw new AdminError('Нова категорія: заповніть «Шлях»');
@@ -230,10 +266,16 @@ export const planCategoryImport = async (table: Table, options: ImportOptions): 
 				willCreate.add(path.toLowerCase());
 				counts.create++;
 				rows.push({ line: row.line, action: 'create', id: null, path, values: editable, moveTo: null });
+				add('create', 'Буде створено', null, path);
 				if (samples.length < 30) samples.push({ line: row.line, action: 'create', id: null, name: path, fields: [] });
 				continue;
 			}
 
+			if (options.updateExisting === false) {
+				counts.skipped++;
+				add('skip', 'Вже є в базі — оновлення вимкнено', id, paths.pathOf.get(id) ?? '');
+				continue;
+			}
 			const state = states.get(id)!;
 			const labels: string[] = [];
 			const changed: Partial<Editable> = {};
@@ -254,11 +296,13 @@ export const planCategoryImport = async (table: Table, options: ImportOptions): 
 			}
 			if (!labels.length) {
 				counts.unchanged++;
+				add('unchanged', 'Без змін', id, currentPath);
 				continue;
 			}
 			counts.update++;
 			labels.forEach(label => changedFields.set(label, (changedFields.get(label) ?? 0) + 1));
 			rows.push({ line: row.line, action: 'update', id, path: currentPath, values: changed, moveTo });
+			add('update', `Зміниться: ${labels.join(', ')}`, id, currentPath);
 			if (samples.length < 30) samples.push({ line: row.line, action: 'update', id, name: currentPath, fields: labels });
 		} catch (error) {
 			if (error instanceof AdminError) fail(error.message);
@@ -278,6 +322,7 @@ export const planCategoryImport = async (table: Table, options: ImportOptions): 
 			samples,
 			issues: issues.slice(0, 300),
 			issueCount: issues.length,
+			reportId: storeReport(report),
 		},
 	};
 };
@@ -285,7 +330,7 @@ export const planCategoryImport = async (table: Table, options: ImportOptions): 
 export const applyCategoryImport = async (plan: CategoryImportPlan, progress: ProgressReporter) => {
 	const paths = await loadCategoryPaths();
 	for (const row of plan.rows) {
-		if (progress.cancelled()) break;
+		if (await progress.halt()) break;
 		try {
 			if (row.action === 'create') {
 				const parts = row.path.split(PATH_SEPARATOR);

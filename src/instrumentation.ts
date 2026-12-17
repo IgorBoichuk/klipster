@@ -5,5 +5,7 @@ export async function register() {
 		scheduleNpSync();
 		const { scheduleTracking } = await import('./server/shipping/tracking');
 		scheduleTracking();
+		const { scheduleIeTasks } = await import('./server/importExport/tasks');
+		scheduleIeTasks();
 	}
 }

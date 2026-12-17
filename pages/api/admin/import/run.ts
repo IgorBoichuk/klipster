@@ -4,5 +4,5 @@ import { parseImportRequest } from '@/server/importExport/request';
 
 // Запуск запису в базу (у фоні)
 export default adminApi({
-	POST: async (req, _res, user) => ({ job: await startImport(parseImportRequest(req.body ?? {}), user.login) }),
+	POST: async (req, _res, user) => ({ job: (await startImport(parseImportRequest(req.body ?? {}), user.login)).job }),
 });

@@ -1,14 +1,17 @@
 /**
- * Читання й запис таблиць у XLSX, CSV і XML.
+ * Читання й запис таблиць у XLSX, CSV, XML і JSON (також із архівів ZIP / GZ).
  * Усередині дані — рядки «назва колонки → текст»; кілька значень в одній клітинці розділяються « | ».
  */
 import { PassThrough } from 'node:stream';
+import { gunzipSync } from 'node:zlib';
+import JSZip from 'jszip';
 import ExcelJS from 'exceljs';
 import { XMLBuilder, XMLParser } from 'fast-xml-parser';
 import { AdminError } from '../adminAuth';
+import type { ReadSettings } from '@/types/importExport';
 
-export type FileFormat = 'xlsx' | 'csv' | 'xml';
-export const FILE_FORMATS: FileFormat[] = ['xlsx', 'csv', 'xml'];
+export type FileFormat = 'xlsx' | 'csv' | 'xml' | 'json';
+export const FILE_FORMATS: FileFormat[] = ['xlsx', 'csv', 'xml', 'json'];
 
 export const MULTI_SEPARATOR = ' | ';
 export const splitMulti = (value: string) =>
@@ -17,9 +20,16 @@ export const splitMulti = (value: string) =>
 		.map(item => item.trim())
 		.filter(Boolean);
 
+export interface TableRow {
+	line: number; // номер рядка у файлі (для звіту)
+	cells: string[];
+	skip?: string; // рядок пропускається функцією (причина)
+	remove?: 'disable' | 'zero' | 'delete'; // товар вимикається / обнуляється / видаляється функцією
+}
+
 export interface Table {
 	headers: string[];
-	rows: Array<{ line: number; cells: string[] }>; // line — номер рядка у файлі (для звіту)
+	rows: TableRow[];
 }
 
 /** Структура XML: як колонки таблиці перетворюються на елементи */
@@ -35,31 +45,80 @@ export interface XmlLayout {
 export const detectFormat = (name: string, data: Buffer): FileFormat => {
 	const extension = name.toLowerCase().split('.').pop() ?? '';
 	if (extension === 'xlsx' || (data[0] === 0x50 && data[1] === 0x4b)) return 'xlsx'; // ZIP: «PK»
-	if (extension === 'xml') return 'xml';
-	if (extension === 'csv' || extension === 'txt') return 'csv';
+	if (extension === 'xml' || extension === 'yml') return 'xml';
+	if (extension === 'json') return 'json';
+	if (extension === 'csv' || extension === 'txt' || extension === 'tsv') return 'csv';
 	const head = data.subarray(0, 200).toString('utf8').trimStart().replace(/^﻿/, '');
-	return head.startsWith('<') ? 'xml' : 'csv';
+	return head.startsWith('<') ? 'xml' : head.startsWith('{') || head.startsWith('[') ? 'json' : 'csv';
+};
+
+const DATA_EXTENSIONS = /\.(xlsx|csv|txt|tsv|xml|yml|json)$/i;
+
+/**
+ * Архіви: .gz розпаковується, із .zip береться найбільший файл з даними.
+ * XLSX — теж ZIP, тому його розпізнаємо за вмістом (xl/workbook.xml) і не розпаковуємо.
+ */
+export const unpack = async (data: Buffer, fileName: string): Promise<{ data: Buffer; fileName: string }> => {
+	if (data[0] === 0x1f && data[1] === 0x8b) {
+		let unpacked: Buffer;
+		try {
+			unpacked = gunzipSync(data, { maxOutputLength: 200 * 1024 * 1024 });
+		} catch {
+			throw new AdminError('Не вдалося розпакувати GZ-архів (або він більший за 200 МБ)');
+		}
+		return unpack(unpacked, fileName.replace(/\.t?gz$/i, '') || 'file');
+	}
+	if (data[0] !== 0x50 || data[1] !== 0x4b) return { data, fileName };
+	let zip: JSZip;
+	try {
+		zip = await JSZip.loadAsync(data);
+	} catch {
+		return { data, fileName }; // пошкоджений ZIP — нехай читач XLSX скаже, що не так
+	}
+	if (zip.file('xl/workbook.xml')) return { data, fileName: /\.xlsx$/i.test(fileName) ? fileName : `${fileName}.xlsx` };
+	const entries = Object.values(zip.files).filter(entry => !entry.dir && DATA_EXTENSIONS.test(entry.name) && !entry.name.startsWith('__MACOSX'));
+	if (!entries.length) throw new AdminError('В архіві немає файлів XLSX, CSV, XML чи JSON');
+	const sizes = await Promise.all(entries.map(async entry => ({ entry, data: await entry.async('nodebuffer') })));
+	const largest = sizes.sort((a, b) => b.data.length - a.data.length)[0];
+	if (largest.data.length > 200 * 1024 * 1024) throw new AdminError('Файл в архіві завеликий (максимум 200 МБ)');
+	return { data: largest.data, fileName: largest.entry.name.split('/').pop() || largest.entry.name };
 };
 
 // ---------- CSV ----------
 
-/** UTF-8 (з BOM або без); файли з Excel у Windows-1251 теж розпізнаються */
-const decodeText = (data: Buffer) => {
+/**
+ * Кодування: «auto» — UTF-8 (з BOM або без), UTF-16 за BOM, а файли з Excel у Windows-1251 розпізнаються за «битими» символами
+ */
+const decodeText = (data: Buffer, encoding: ReadSettings['encoding'] = 'auto'): { text: string; encoding: string } => {
+	if (encoding !== 'auto') {
+		try {
+			return { text: new TextDecoder(encoding).decode(data).replace(/^﻿/, ''), encoding };
+		} catch {
+			throw new AdminError(`Кодування ${encoding} не підтримується`);
+		}
+	}
+	if (data[0] === 0xff && data[1] === 0xfe) return { text: new TextDecoder('utf-16le').decode(data).replace(/^﻿/, ''), encoding: 'utf-16le' };
+	if (data[0] === 0xfe && data[1] === 0xff) return { text: new TextDecoder('utf-16be').decode(data).replace(/^﻿/, ''), encoding: 'utf-16be' };
 	const utf8 = new TextDecoder('utf-8').decode(data);
 	const broken = (utf8.match(/�/g) ?? []).length;
-	const text = broken > 0 && broken > utf8.length / 1000 ? new TextDecoder('windows-1251').decode(data) : utf8;
-	return text.replace(/^﻿/, '');
+	if (broken > 0 && broken > utf8.length / 1000) return { text: new TextDecoder('windows-1251').decode(data), encoding: 'windows-1251' };
+	return { text: utf8.replace(/^﻿/, ''), encoding: 'utf-8' };
 };
 
 const detectDelimiter = (text: string) => {
 	const firstLine = text.slice(0, text.search(/\r?\n/) >>> 0 || text.length);
-	const counts = [';', ',', '\t'].map(delimiter => ({ delimiter, count: firstLine.split(delimiter).length }));
+	const counts = [';', ',', '\t', '|'].map(delimiter => ({ delimiter, count: firstLine.split(delimiter).length }));
 	return counts.sort((a, b) => b.count - a.count)[0].delimiter;
 };
 
+/** Без рядка заголовків колонки називаються «Колонка 1», «Колонка 2»… */
+const numberedHeaders = (rows: Table['rows']) =>
+	Array.from({ length: rows.reduce((max, row) => Math.max(max, row.cells.length), 0) }, (_, index) => `Колонка ${index + 1}`);
+
 /** RFC 4180: лапки, подвоєні лапки, переноси рядків у клітинках */
-const parseCsv = (text: string): Table => {
-	const delimiter = detectDelimiter(text);
+const parseCsv = (text: string, settings: Partial<ReadSettings>): Table & { delimiter: string } => {
+	const delimiter = !settings.delimiter || settings.delimiter === 'auto' ? detectDelimiter(text) : settings.delimiter;
+	const quote = settings.quote || '"';
 	const records: Array<{ line: number; cells: string[] }> = [];
 	let cells: string[] = [];
 	let cell = '';
@@ -70,9 +129,9 @@ const parseCsv = (text: string): Table => {
 	for (let i = 0; i < text.length; i++) {
 		const char = text[i];
 		if (quoted) {
-			if (char === '"') {
-				if (text[i + 1] === '"') {
-					cell += '"';
+			if (char === quote) {
+				if (text[i + 1] === quote) {
+					cell += quote;
 					i++;
 				} else quoted = false;
 			} else {
@@ -81,7 +140,7 @@ const parseCsv = (text: string): Table => {
 			}
 			continue;
 		}
-		if (char === '"' && cell === '') quoted = true;
+		if (char === quote && cell === '') quoted = true;
 		else if (char === delimiter) {
 			cells.push(cell);
 			cell = '';
@@ -100,16 +159,21 @@ const parseCsv = (text: string): Table => {
 		records.push({ line: recordLine, cells });
 	}
 
-	const [header, ...rows] = records.filter(record => record.cells.some(value => value.trim() !== ''));
-	if (!header) throw new AdminError('Файл порожній');
-	return { headers: header.cells.map(value => value.trim()), rows };
+	const filled = records.filter(record => record.cells.some(value => value.trim() !== ''));
+	if (!filled.length) throw new AdminError('Файл порожній');
+	if (settings.headerRow === false) return { headers: numberedHeaders(filled), rows: filled, delimiter };
+	const [header, ...rows] = filled;
+	return { headers: header.cells.map(value => value.trim()), rows, delimiter };
 };
 
-const csvCell = (value: string) => (/[";\n\r]/.test(value) ? `"${value.replace(/"/g, '""')}"` : value);
+const csvCell = (value: string, delimiter: string) => (value.includes(delimiter) || /["\n\r]/.test(value) ? `"${value.replace(/"/g, '""')}"` : value);
 
-/** CSV для Excel: UTF-8 з BOM і крапка з комою як роздільник */
-const writeCsv = (headers: string[], rows: string[][]) =>
-	Buffer.from(`﻿${[headers, ...rows].map(row => row.map(csvCell).join(';')).join('\r\n')}\r\n`, 'utf8');
+/** CSV для Excel: UTF-8 з BOM і крапка з комою як роздільник (типово) */
+const writeCsv = (headers: string[], rows: string[][], delimiter = ';', header = true) =>
+	Buffer.from(
+		`﻿${(header ? [headers, ...rows] : rows).map(row => row.map(value => csvCell(value, delimiter)).join(delimiter)).join('\r\n')}\r\n`,
+		'utf8'
+	);
 
 // ---------- XLSX ----------
 
@@ -129,29 +193,34 @@ const cellText = (cell: ExcelJS.Cell): string => {
 };
 
 /**
- * Читання першого аркуша. Потоковий читач ExcelJS ламає кирилицю на межах блоків,
+ * Читання аркуша (типово першого). Потоковий читач ExcelJS ламає кирилицю на межах блоків,
  * тому файл читається цілком — порожні клітинки у XLSX не зберігаються, тож пам'яті вистачає.
  */
-const parseXlsx = async (data: Buffer): Promise<Table> => {
+const parseXlsx = async (data: Buffer, settings: Partial<ReadSettings>): Promise<Table & { sheets: string[] }> => {
 	const workbook = new ExcelJS.Workbook();
 	try {
 		await workbook.xlsx.load(data as unknown as ExcelJS.Buffer);
 	} catch {
 		throw new AdminError('Не вдалося прочитати XLSX-файл');
 	}
-	const sheet = workbook.worksheets[0];
+	const sheets = workbook.worksheets.map(item => item.name);
+	const sheet = (settings.sheet && workbook.worksheets.find(item => item.name === settings.sheet)) || workbook.worksheets[0];
 	if (!sheet) throw new AdminError('У файлі немає аркушів');
 
+	const withHeader = settings.headerRow !== false;
 	const headerRow = sheet.getRow(1);
-	const headers = Array.from({ length: headerRow.cellCount }, (_, index) => cellText(headerRow.getCell(index + 1)).trim());
-	if (!headers.some(Boolean)) throw new AdminError('Файл порожній');
+	const width = withHeader ? headerRow.cellCount : sheet.columnCount;
+	const headers = withHeader
+		? Array.from({ length: width }, (_, index) => cellText(headerRow.getCell(index + 1)).trim())
+		: Array.from({ length: width }, (_, index) => `Колонка ${index + 1}`);
+	if (!headers.some(Boolean)) throw new AdminError('Аркуш порожній');
 	const rows: Table['rows'] = [];
 	sheet.eachRow((row, rowNumber) => {
-		if (rowNumber === 1) return;
+		if (withHeader && rowNumber === 1) return;
 		const cells = Array.from({ length: headers.length }, (_, index) => cellText(row.getCell(index + 1)));
 		if (cells.some(value => value.trim() !== '')) rows.push({ line: rowNumber, cells });
 	});
-	return { headers, rows };
+	return { headers, rows, sheets };
 };
 
 /** Потоковий запис: рядки одразу стискаються в ZIP; порожні клітинки не створюються */
@@ -332,37 +401,149 @@ const writeXml = (layout: XmlLayout, headers: string[], rows: string[][]) => {
 		return element;
 	});
 
-	const builder = new XMLBuilder({ ignoreAttributes: false, attributeNamePrefix: '@_', textNodeName: '#text', format: true, suppressEmptyNode: true });
+	const builder = new XMLBuilder({
+		ignoreAttributes: false,
+		attributeNamePrefix: '@_',
+		textNodeName: '#text',
+		format: true,
+		suppressEmptyNode: true,
+	});
 	return Buffer.from(`<?xml version="1.0" encoding="UTF-8"?>\n${builder.build({ [layout.root]: { [layout.item]: items } })}`, 'utf8');
 };
+
+// ---------- JSON ----------
+
+type Json = string | number | boolean | null | Json[] | { [key: string]: Json };
+const isObject = (value: Json): value is { [key: string]: Json } => typeof value === 'object' && value !== null && !Array.isArray(value);
+
+/**
+ * JSON: масив об’єктів (товарів) знаходиться сам — найбільший — або задається шляхом («data/items»).
+ * Вкладені об’єкти стають колонками «price/value», масиви значень — списком через « | ».
+ */
+const parseJson = (text: string, itemPath?: string): XmlTable => {
+	let document: Json;
+	try {
+		document = JSON.parse(text);
+	} catch {
+		throw new AdminError('Не вдалося прочитати JSON-файл');
+	}
+	const candidates = new Map<string, number>();
+	const walk = (node: Json, path: string) => {
+		if (Array.isArray(node)) {
+			const objects = node.filter(isObject);
+			if (objects.length) candidates.set(path || '(корінь)', objects.length);
+			objects.slice(0, 50).forEach(item => walk(item, path));
+		} else if (isObject(node)) {
+			for (const [key, value] of Object.entries(node)) walk(value, path ? `${path}/${key}` : key);
+		}
+	};
+	walk(document, '');
+	const list = [...candidates].map(([path, count]) => ({ path, count })).sort((a, b) => b.count - a.count);
+	const normalized = (itemPath ?? '').replace(/[.]/g, '/').replace(/^\/+|\/+$/g, '');
+	const chosen = normalized && candidates.has(normalized) ? normalized : list[0]?.path;
+	if (!chosen) throw new AdminError('У JSON не знайдено масиву з товарами');
+
+	let items: Json[] = [];
+	const collect = (node: Json, parts: string[]) => {
+		if (!parts.length) {
+			if (Array.isArray(node)) items.push(...node.filter(isObject));
+			return;
+		}
+		if (Array.isArray(node)) node.forEach(item => collect(item, parts));
+		else if (isObject(node) && node[parts[0]] !== undefined) collect(node[parts[0]], parts.slice(1));
+	};
+	collect(document, chosen === '(корінь)' ? [] : chosen.split('/'));
+	items = items.filter(isObject);
+
+	const headers: string[] = [];
+	const seen = new Set<string>();
+	const flatten = (node: Json, prefix: string, out: Map<string, string[]>) => {
+		const push = (column: string, value: string) => {
+			if (!seen.has(column)) {
+				seen.add(column);
+				headers.push(column);
+			}
+			const trimmed = value.trim();
+			if (!trimmed) return;
+			const values = out.get(column) ?? [];
+			if (!values.includes(trimmed)) values.push(trimmed);
+			out.set(column, values);
+		};
+		if (Array.isArray(node)) node.forEach(item => flatten(item, prefix, out));
+		else if (isObject(node)) {
+			// {"name": "Колір", "value": "Чорний"} — як <param name="Колір">
+			if (typeof node.name === 'string' && node.value !== undefined && !isObject(node.value) && Object.keys(node).length <= 3) {
+				push(`${prefix || 'param'}[${node.name.trim()}]`, String(node.value ?? ''));
+				return;
+			}
+			for (const [key, value] of Object.entries(node)) flatten(value, prefix ? `${prefix}/${key}` : key, out);
+		} else push(prefix || 'значення', node === null ? '' : String(node));
+	};
+	const flattened = items.map(item => {
+		const out = new Map<string, string[]>();
+		flatten(item, '', out);
+		return out;
+	});
+	return {
+		headers,
+		rows: flattened.map((out, index) => ({ line: index + 1, cells: headers.map(header => (out.get(header) ?? []).join(MULTI_SEPARATOR)) })),
+		xml: { itemPath: chosen, candidates: list.slice(0, 10) },
+	};
+};
+
+const writeJson = (headers: string[], rows: string[][], listHeaders: Set<string>) =>
+	Buffer.from(
+		JSON.stringify(
+			rows.map(row =>
+				Object.fromEntries(headers.map((header, index) => [header, listHeaders.has(header) ? splitMulti(row[index] ?? '') : (row[index] ?? '')]))
+			),
+			null,
+			1
+		),
+		'utf8'
+	);
 
 // ---------- спільне ----------
 
 export interface XmlTable extends Table {
 	xml?: { itemPath: string; candidates: Array<{ path: string; count: number }> };
+	sheets?: string[];
+	encoding?: string;
+	delimiter?: string;
 }
 
-export const readTable = async (data: Buffer, format: FileFormat, xmlItemPath?: string): Promise<XmlTable> => {
-	if (format === 'xlsx') return parseXlsx(data);
-	const text = decodeText(data);
-	return format === 'xml' ? parseXml(text, xmlItemPath) : parseCsv(text);
+export const readTable = async (data: Buffer, format: FileFormat, settings: Partial<ReadSettings> = {}): Promise<XmlTable> => {
+	if (format === 'xlsx') return parseXlsx(data, settings);
+	const { text, encoding } = decodeText(data, settings.encoding);
+	if (format === 'xml') return { ...parseXml(text, settings.itemPath || undefined), encoding };
+	if (format === 'json') return { ...parseJson(text, settings.itemPath || undefined), encoding };
+	return { ...parseCsv(text, settings), encoding };
 };
 
-export const writeTable = async (
-	format: FileFormat,
-	options: { sheetName: string; layout: XmlLayout; numeric: Set<string> },
-	headers: string[],
-	rows: string[][]
-): Promise<Buffer> => {
+export interface WriteOptions {
+	sheetName: string;
+	layout: XmlLayout;
+	numeric: Set<string>;
+	delimiter?: string;
+	header?: boolean;
+}
+
+export const writeTable = async (format: FileFormat, options: WriteOptions, headers: string[], rows: string[][]): Promise<Buffer> => {
 	if (format === 'xlsx') return writeXlsx(options.sheetName, headers, rows, options.numeric);
 	if (format === 'xml') return writeXml(options.layout, headers, rows);
-	return writeCsv(headers, rows);
+	if (format === 'json') {
+		const lists = new Set(options.layout.fields.filter(field => field.list).map(field => field.header));
+		return writeJson(headers, rows, lists);
+	}
+	return writeCsv(headers, rows, options.delimiter, options.header !== false);
 };
 
-export const CONTENT_TYPES: Record<FileFormat, string> = {
+export const CONTENT_TYPES: Record<FileFormat | 'yml', string> = {
 	xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
 	csv: 'text/csv; charset=utf-8',
 	xml: 'application/xml; charset=utf-8',
+	json: 'application/json; charset=utf-8',
+	yml: 'application/xml; charset=utf-8',
 };
 
 /** «1», «так», «yes», «true», «+» → true; «0», «ні», «no», «false», «-» → false */

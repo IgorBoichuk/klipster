@@ -24,6 +24,15 @@ export interface OrderListItem {
 	payment: { method: PaymentMethod | 'other'; methodName: string; status: PaymentStatus };
 }
 
+export interface OrderFilter {
+	query: string;
+	statusId: number;
+	paymentStatus: PaymentStatus | '';
+	carrier: Carrier | 'none' | '';
+	dateFrom: string; // YYYY-MM-DD
+	dateTo: string;
+}
+
 export interface OrderList {
 	items: OrderListItem[];
 	total: number;
@@ -48,7 +57,17 @@ export interface OrderDetails {
 	shippingMethod: string;
 	shippingCity: string;
 	shippingAddress: string;
-	items: Array<{ productId: number; name: string; model: string; sku: string; image: string | null; stock: number | null; quantity: number; price: number; total: number }>;
+	items: Array<{
+		productId: number;
+		name: string;
+		model: string;
+		sku: string;
+		image: string | null;
+		stock: number | null;
+		quantity: number;
+		price: number;
+		total: number;
+	}>;
 	history: Array<{ date: string; status: string; comment: string }>;
 	delivery: OrderDelivery | null;
 	deliveryProblem: string | null; // чому не вдалося визначити доставку для ЕН
