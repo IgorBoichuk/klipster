@@ -7,6 +7,7 @@ import { Alert, Button, inputClass, PageHeader, Spinner } from '@/shared/admin/u
 import { Pagination } from '@/shared/Pagination';
 import { OrderStatusSelect } from '@/shared/admin/OrderStatusSelect';
 import { CarrierBadge } from '@/shared/admin/CarrierBadge';
+import { CopyText } from '@/shared/admin/CopyText';
 import { PaymentStatusBadge } from '@/shared/admin/PaymentBadge';
 import { formatDateTime, formatPrice } from '@/config';
 import type { OrderList } from '@/types/orders';
@@ -86,8 +87,7 @@ const AdminOrders = () => {
 									<th className='px-3 py-2 font-medium'>Сума</th>
 									<th className='px-3 py-2 font-medium'>Статус</th>
 									<th className='px-3 py-2 font-medium'>Оплата</th>
-									<th className='px-3 py-2 font-medium'>Доставка</th>
-									<th className='px-3 py-2 font-medium'>ЕН</th>
+									<th className='px-3 py-2 font-medium'>Доставка / ЕН</th>
 								</tr>
 							</thead>
 							<tbody>
@@ -121,13 +121,19 @@ const AdminOrders = () => {
 											<PaymentStatusBadge status={order.payment.status} />
 											<div className='pt-0.5 text-xs 3xl:text-base text-slate-500 whitespace-nowrap'>{order.payment.methodName}</div>
 										</td>
-										<td className='px-3 py-2 whitespace-nowrap'>{order.carrier ? <CarrierBadge carrier={order.carrier} /> : '—'}</td>
-										<td className='px-3 py-2 font-mono'>{order.shipmentNumber ?? '—'}</td>
+										<td className='px-3 py-2 whitespace-nowrap'>
+											{order.carrier ? <CarrierBadge carrier={order.carrier} /> : '—'}
+											{order.shipmentNumber && (
+												<div className='pt-0.5 text-xs 3xl:text-base text-slate-600'>
+													ЕН <CopyText value={order.shipmentNumber} />
+												</div>
+											)}
+										</td>
 									</tr>
 								))}
 								{!data.items.length && (
 									<tr>
-										<td colSpan={8} className='px-3 py-6 text-center text-slate-500'>
+										<td colSpan={7} className='px-3 py-6 text-center text-slate-500'>
 											Замовлень не знайдено
 										</td>
 									</tr>

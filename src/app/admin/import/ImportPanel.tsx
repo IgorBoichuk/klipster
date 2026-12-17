@@ -267,7 +267,7 @@ export const ImportPanel = () => {
 					cache: 'no-store',
 				});
 				const data = await response.json().catch(() => null);
-				if (response.status === 401) window.location.href = '/admin/login?next=/admin/import-export';
+				if (response.status === 401) window.location.href = '/admin/login?next=/admin/import';
 				if (!response.ok) throw new Error(data?.error ?? `Помилка ${response.status}`);
 				info = data as SourceInfo;
 			}
