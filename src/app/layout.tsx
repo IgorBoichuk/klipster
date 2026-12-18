@@ -56,7 +56,7 @@ export default async function RootLayout({
 	if (!isInstalled()) {
 		if (!(await headers()).get('x-pathname')?.startsWith('/install')) redirect('/install');
 		return (
-			<html lang='uk' className={lora.variable}>
+			<html lang='uk' className={lora.variable} suppressHydrationWarning>
 				<body className='font-sans min-h-screen bg-slate-100'>{children}</body>
 			</html>
 		);
@@ -65,7 +65,7 @@ export default async function RootLayout({
 	const [settings, menu, shipping, payments] = await Promise.all([getSiteSettings(), getMenu(), getPublicShipping(), getPublicPayments()]);
 
 	return (
-		<html lang='uk' className={lora.variable}>
+		<html lang='uk' className={lora.variable} suppressHydrationWarning>
 			<body className='font-sans flex flex-col min-h-screen'>
 				<SiteProvider site={{ settings, menu, shipping, payments }}>
 					<CartProvider>

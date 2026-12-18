@@ -6,6 +6,7 @@ import type {
 	CategoryPage,
 	NpCity,
 	NpDepartment,
+	NpStreet,
 	OrderRequest,
 	OrderResult,
 	ProductDetails,
@@ -47,19 +48,8 @@ export const fetchCategories = (): Promise<Category[]> => {
 	return categoriesPromise;
 };
 
-export const fetchCategoryPage = (
-	category: string,
-	page: number,
-	pageSize: number,
-	filters: ActiveFilters,
-	signal?: AbortSignal
-) =>
-	get<CategoryPage>(
-		'/api/getProducts',
-		{ category, page, pageSize, ...filters },
-		'Не вдалося завантажити товари',
-		signal
-	);
+export const fetchCategoryPage = (category: string, page: number, pageSize: number, filters: ActiveFilters, signal?: AbortSignal) =>
+	get<CategoryPage>('/api/getProducts', { category, page, pageSize, ...filters }, 'Не вдалося завантажити товари', signal);
 
 export const fetchSingleProduct = (id: number, signal?: AbortSignal) =>
 	get<ProductDetails>('/api/getSingleProduct', { id }, 'Не вдалося завантажити товар', signal);
@@ -74,6 +64,9 @@ export const fetchRecommended = (limit: number, signal?: AbortSignal) =>
 
 export const searchNpCities = (query: string, signal?: AbortSignal) =>
 	get<NpCity[]>('/api/np/cities', { query }, 'Не вдалося завантажити міста', signal);
+
+export const searchNpStreets = (city: string, query: string, signal?: AbortSignal) =>
+	get<NpStreet[]>('/api/np/streets', { city, query }, 'Не вдалося завантажити вулиці', signal);
 
 export const fetchNpDepartments = (city: string, postomats: boolean, signal?: AbortSignal) =>
 	get<NpDepartment[]>('/api/np/departments', { city, postomats: postomats ? 1 : 0 }, 'Не вдалося завантажити відділення', signal);

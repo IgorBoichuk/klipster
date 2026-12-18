@@ -21,13 +21,57 @@ export const BANNER_MOBILE_ASPECTS: BannerMobileAspect[] = ['1:1', '4:5', '4:3',
 const TEXT_POSITIONS: BannerTextPosition[] = ['left', 'center', 'right'];
 const MAX_BANNERS = 20;
 
+// Стандартні слайди нового магазину: фото в public/images/banners, текст і кнопка — поверх фото (правляться в адмінці)
+const defaultBanner = (
+	id: string,
+	fields: Pick<HomeBanner, 'title' | 'subtitle' | 'buttonText' | 'link' | 'alt'> & { textColor: HomeBanner['textColor'] }
+): HomeBanner => ({
+	id,
+	enabled: true,
+	image: `/images/banners/${id}.webp`,
+	imageMobile: `/images/banners/${id}-mobile.webp`,
+	newTab: false,
+	textPosition: 'left',
+	overlay: 25,
+	startsAt: '',
+	endsAt: '',
+	...fields,
+});
+
+export const DEFAULT_BANNERS: HomeBanner[] = [
+	defaultBanner('lite-store-welcome', {
+		title: 'Ласкаво просимо до Lite store',
+		subtitle: 'Усе потрібне в одному місці: зручний каталог і швидке оформлення замовлення',
+		buttonText: 'До каталогу',
+		link: '/categories',
+		alt: 'Lite store — інтернет-магазин',
+		textColor: 'light',
+	}),
+	defaultBanner('lite-store-prices', {
+		title: 'Вигідні ціни щодня',
+		subtitle: 'Слідкуйте за акціями та новинками в нашому каталозі',
+		buttonText: 'Переглянути товари',
+		link: '/categories',
+		alt: 'Акції та знижки Lite store',
+		textColor: 'dark',
+	}),
+	defaultBanner('lite-store-delivery', {
+		title: 'Доставка по всій Україні',
+		subtitle: 'Новою Поштою у відділення, поштомат або кур’єром',
+		buttonText: 'Умови доставки',
+		link: '/delivery',
+		alt: 'Доставка Lite store',
+		textColor: 'dark',
+	}),
+];
+
 export const DEFAULT_HOME: HomeSettings = {
 	blocks: HOME_BLOCKS.map(key => ({ key, enabled: true })),
 	bannerAutoplay: true,
 	bannerInterval: 6,
 	bannerAspect: '3:1',
 	bannerMobileAspect: '4:3',
-	banners: [],
+	banners: DEFAULT_BANNERS,
 	sectionsTitle: 'Розділи',
 	sectionsColumns: { mobile: 2, tablet: 3, desktop: 4, wide: 5 },
 	sectionsShowCount: true,

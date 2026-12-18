@@ -61,11 +61,13 @@ export const getSyncStatus = async (): Promise<NpSyncStatus> => ({
 	source: (await hasOwnNpTables()) ? 'own' : 'opencart',
 });
 
-const fetchAll = async <T>(apiKey: string, method: string) => {
-	const items: T[] = [];
+// Довідник великий (~56 тис. відділень по 50+ полів): з кожної сторінки одразу беремо лише потрібні поля,
+// інакше синхронізація тримає в пам'яті сотні мегабайт і на хостингу з лімітом пам'яті сервер зависає
+const fetchAll = async <T, R>(apiKey: string, method: string, pick: (item: T) => R) => {
+	const items: R[] = [];
 	for (let page = 1; page < 1000; page++) {
 		const response = await npCall<T>(apiKey, 'Address', method, { Page: String(page), Limit: String(PAGE_SIZE) }, 60_000);
-		items.push(...response.data);
+		for (const item of response.data) items.push(pick(item));
 		if (response.data.length < PAGE_SIZE) break;
 	}
 	return items;
@@ -96,7 +98,20 @@ const runSync = async (): Promise<StoredStatus> => {
 	// Довідник доступний і без ключа; з ключем — якщо задано
 	const { apiKey } = (await getShippingSettings()).novaposhta;
 	await ensureSiteTables();
-	const [cities, warehouses] = [await fetchAll<ApiCity>(apiKey, 'getCities'), await fetchAll<ApiWarehouse>(apiKey, 'getWarehouses')];
+	const cities = await fetchAll<ApiCity, ApiCity>(apiKey, 'getCities', city => ({
+		Ref: city.Ref,
+		Description: city.Description ?? '',
+		AreaDescription: city.AreaDescription,
+		SettlementTypeDescription: city.SettlementTypeDescription,
+	}));
+	const warehouses = await fetchAll<ApiWarehouse, ApiWarehouse>(apiKey, 'getWarehouses', item => ({
+		Ref: item.Ref,
+		CityRef: item.CityRef,
+		Number: item.Number,
+		Description: item.Description ?? '',
+		TypeOfWarehouse: item.TypeOfWarehouse,
+		WarehouseStatus: item.WarehouseStatus,
+	}));
 	if (cities.length < MIN_CITIES || warehouses.length < MIN_WAREHOUSES) {
 		throw new AdminError(`Нова Пошта повернула замало даних (міст: ${cities.length}, відділень: ${warehouses.length}) — старі дані залишено`);
 	}

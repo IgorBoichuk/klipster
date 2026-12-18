@@ -23,7 +23,7 @@ export const ShoppingCart = () => {
 			<button type='button' onClick={openCart} aria-label='Кошик' data-icon className='relative block w-6 h-6 lg:w-8 lg:h-8 3xl:w-11 3xl:h-11'>
 				<Image src={Cart} fill alt='' />
 				{partsInCart.length > 0 && (
-					<span className='absolute -top-2 -right-4 w-6 h-6 3xl:w-8 3xl:h-8 3xl:text-lg rounded-full bg-cyellow text-cblack'>
+					<span className='absolute -top-2 -right-2 min-[400px]:-right-4 w-5 h-5 text-xs min-[400px]:w-6 min-[400px]:h-6 min-[400px]:text-base 3xl:w-8 3xl:h-8 3xl:text-lg rounded-full bg-cyellow text-cblack flex items-center justify-center'>
 						{partsInCart.length}
 					</span>
 				)}
