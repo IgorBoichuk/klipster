@@ -14,6 +14,7 @@ interface HomeBannerProps {
 
 const ratio = (value: string) => value.replace(':', '/');
 const SWIPE_THRESHOLD = 40;
+const SLIDE_MS = 500; // тривалість гортання
 
 const isExternal = (link: string) => /^https?:\/\//i.test(link);
 
@@ -80,7 +81,7 @@ const Slide = ({ banner, index, total, active }: { banner: Banner; index: number
 			{hasText && (
 				<div
 					className={cn(
-						'absolute inset-0 flex flex-col justify-center gap-2 md:gap-4 3xl:gap-6 p-5 md:p-10 lg:p-16 3xl:p-24',
+						'absolute inset-0 flex flex-col justify-center gap-1.5 min-[400px]:gap-2 md:gap-4 3xl:gap-6 p-4 pb-7 min-[400px]:p-5 md:p-10 lg:p-16 3xl:p-24',
 						banner.textPosition === 'left' && 'items-start text-left',
 						banner.textPosition === 'center' && 'items-center text-center',
 						banner.textPosition === 'right' && 'items-end text-right',
@@ -88,16 +89,16 @@ const Slide = ({ banner, index, total, active }: { banner: Banner; index: number
 					)}
 				>
 					{banner.title && (
-						<p className='max-w-[85%] md:max-w-[60%] text-2xl md:text-4xl lg:text-5xl 3xl:text-7xl font-semibold leading-tight [text-wrap:balance]'>
+						<p className='max-w-[85%] md:max-w-[60%] text-xl min-[400px]:text-2xl md:text-4xl lg:text-5xl 3xl:text-7xl font-semibold leading-tight [text-wrap:balance]'>
 							{banner.title}
 						</p>
 					)}
-					{banner.subtitle && <p className='max-w-[85%] md:max-w-[50%] text-sm md:text-lg lg:text-xl 3xl:text-3xl'>{banner.subtitle}</p>}
+					{banner.subtitle && <p className='max-w-[85%] md:max-w-[50%] text-xs min-[400px]:text-sm md:text-lg lg:text-xl 3xl:text-3xl'>{banner.subtitle}</p>}
 					{banner.buttonText && banner.link && (
 						<SlideLink
 							banner={banner}
 							tabIndex={tabIndex}
-							className='mt-1 md:mt-2 inline-flex items-center rounded-lg bg-cyellow px-5 py-2.5 md:px-7 md:py-3 3xl:px-10 3xl:py-5 text-sm md:text-base 3xl:text-2xl font-medium text-slate-900 shadow-md transition-transform hover:scale-105'
+							className='mt-1 md:mt-2 inline-flex items-center rounded-lg bg-cyellow px-4 py-2 min-[400px]:px-5 min-[400px]:py-2.5 md:px-7 md:py-3 3xl:px-10 3xl:py-5 text-xs min-[400px]:text-sm md:text-base 3xl:text-2xl font-medium text-slate-900 shadow-md transition-transform hover:scale-105'
 						>
 							{banner.buttonText}
 						</SlideLink>
@@ -154,15 +155,18 @@ const Arrow = ({ direction, onClick }: { direction: 'prev' | 'next'; onClick: ()
 
 // Банер-карусель над розділами на головній: фото для комп’ютера й телефона, текст, кнопка або клікабельний слайд
 export const HomeBanner = ({ banners, autoplay, interval, aspect, mobileAspect }: HomeBannerProps) => {
-	const [current, setCurrent] = useState(0);
+	// Нескінченна прокрутка: на краях стрічки — копії останнього (позиція 0) і першого (total + 1) слайдів.
+	// Доїхавши до копії, після анімації непомітно перескакуємо на справжній слайд — і рух іде далі по колу
+	const [position, setPosition] = useState(1);
+	const [animate, setAnimate] = useState(true);
 	const [paused, setPaused] = useState(false);
 	const [reducedMotion, setReducedMotion] = useState(false);
 	const [dragOffset, setDragOffset] = useState(0);
 	const drag = useRef<{ startX: number; startY: number; id: number; moved: boolean } | null>(null);
 	const suppressClick = useRef(false);
 	const total = banners.length;
-
-	const go = useCallback((index: number) => setCurrent(((index % total) + total) % total), [total]);
+	const loop = total > 1;
+	const current = loop ? (((position - 1) % total) + total) % total : 0;
 
 	useEffect(() => {
 		const query = window.matchMedia('(prefers-reduced-motion: reduce)');
@@ -172,20 +176,59 @@ export const HomeBanner = ({ banners, autoplay, interval, aspect, mobileAspect }
 		return () => query.removeEventListener('change', update);
 	}, []);
 
+	const step = useCallback(
+		(delta: number) => {
+			if (!loop) return;
+			if (reducedMotion) {
+				setPosition(value => ((((value - 1 + delta) % total) + total) % total) + 1);
+				return;
+			}
+			setAnimate(true);
+			// Поки стоїмо на копії (чекаємо кінця анімації), нові кроки ігноруємо
+			setPosition(value => (value < 1 || value > total ? value : value + delta));
+		},
+		[loop, reducedMotion, total]
+	);
+
+	const goTo = (index: number) => {
+		setAnimate(!reducedMotion);
+		setPosition(index + 1);
+	};
+
+	// Доїхали до копії — після анімації стрибок без анімації на справжній слайд (за таймером: подія
+	// transitionend не завжди приходить, наприклад на прихованій вкладці)
+	useEffect(() => {
+		if (!loop || (position >= 1 && position <= total)) return;
+		const timer = window.setTimeout(() => {
+			setAnimate(false);
+			setPosition(position > total ? 1 : total);
+		}, SLIDE_MS + 20);
+		return () => window.clearTimeout(timer);
+	}, [loop, position, total]);
+
+	// Анімацію вмикаємо знову лише після того, як стрибок намальовано
+	useEffect(() => {
+		if (animate) return;
+		let frame = requestAnimationFrame(() => {
+			frame = requestAnimationFrame(() => setAnimate(true));
+		});
+		return () => cancelAnimationFrame(frame);
+	}, [animate]);
+
 	// Автопрокрутка: пауза під курсором, під час перетягування, на прихованій вкладці і для «зменшити рух»
 	useEffect(() => {
 		if (!autoplay || paused || reducedMotion || total < 2 || dragOffset !== 0) return;
 		const timer = window.setTimeout(() => {
-			if (document.visibilityState === 'visible') go(current + 1);
+			if (document.visibilityState === 'visible') step(1);
 		}, interval * 1000);
 		return () => window.clearTimeout(timer);
-	}, [autoplay, paused, reducedMotion, total, dragOffset, interval, current, go]);
+	}, [autoplay, paused, reducedMotion, total, dragOffset, interval, position, step]);
 
 	if (!total) return null;
 
 	const onKeyDown = (event: KeyboardEvent) => {
-		if (event.key === 'ArrowLeft') go(current - 1);
-		else if (event.key === 'ArrowRight') go(current + 1);
+		if (event.key === 'ArrowLeft') step(-1);
+		else if (event.key === 'ArrowRight') step(1);
 	};
 
 	const onPointerDown = (event: PointerEvent) => {
@@ -214,8 +257,8 @@ export const HomeBanner = ({ banners, autoplay, interval, aspect, mobileAspect }
 		if (!state?.moved) return;
 		suppressClick.current = true;
 		window.setTimeout(() => (suppressClick.current = false), 0);
-		if (dragOffset <= -SWIPE_THRESHOLD) go(current + 1);
-		else if (dragOffset >= SWIPE_THRESHOLD) go(current - 1);
+		if (dragOffset <= -SWIPE_THRESHOLD) step(1);
+		else if (dragOffset >= SWIPE_THRESHOLD) step(-1);
 		setDragOffset(0);
 	};
 	// Після перетягування не переходити за посиланням слайда
@@ -242,8 +285,12 @@ export const HomeBanner = ({ banners, autoplay, interval, aspect, mobileAspect }
 			className='group relative mt-4 md:mt-6 3xl:mt-10 overflow-hidden rounded-xl 3xl:rounded-2xl bg-slate-200 shadow-md outline-none focus-visible:ring-2 focus-visible:ring-cyellow aspect-[var(--ar-mobile)] md:aspect-[var(--ar-desktop)]'
 		>
 			<div
-				className={cn('flex h-full touch-pan-y select-none', dragOffset === 0 && !reducedMotion && 'transition-transform duration-500 ease-out')}
-				style={{ transform: `translateX(calc(${-current * 100}% + ${dragOffset}px))` }}
+				className='flex h-full touch-pan-y select-none'
+				style={{
+					transform: `translateX(calc(${-(loop ? position : 0) * 100}% + ${dragOffset}px))`,
+					// Без анімації — під час перетягування, для «зменшити рух» і при стрибку з копії на справжній слайд
+					transition: animate && dragOffset === 0 && !reducedMotion ? `transform ${SLIDE_MS}ms ease-out` : 'none',
+				}}
 				onPointerDown={onPointerDown}
 				onPointerMove={onPointerMove}
 				onPointerUp={onPointerEnd}
@@ -252,21 +299,23 @@ export const HomeBanner = ({ banners, autoplay, interval, aspect, mobileAspect }
 				onDragStart={event => event.preventDefault()}
 				aria-live={autoplay && !paused ? 'off' : 'polite'}
 			>
+				{loop && <Slide key='clone-last' banner={banners[total - 1]} index={total - 1} total={total} active={false} />}
 				{banners.map((banner, index) => (
-					<Slide key={banner.id} banner={banner} index={index} total={total} active={index === current} />
+					<Slide key={banner.id} banner={banner} index={index} total={total} active={loop ? index + 1 === position : true} />
 				))}
+				{loop && <Slide key='clone-first' banner={banners[0]} index={0} total={total} active={false} />}
 			</div>
 
 			{total > 1 && (
 				<>
-					<Arrow direction='prev' onClick={() => go(current - 1)} />
-					<Arrow direction='next' onClick={() => go(current + 1)} />
+					<Arrow direction='prev' onClick={() => step(-1)} />
+					<Arrow direction='next' onClick={() => step(1)} />
 					<div className='absolute inset-x-0 bottom-3 3xl:bottom-6 flex justify-center gap-2 3xl:gap-3'>
 						{banners.map((banner, index) => (
 							<button
 								key={banner.id}
 								type='button'
-								onClick={() => go(index)}
+								onClick={() => goTo(index)}
 								aria-label={`Слайд ${index + 1}`}
 								aria-current={index === current}
 								className={cn(

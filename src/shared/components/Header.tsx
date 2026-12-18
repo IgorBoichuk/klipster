@@ -47,11 +47,12 @@ export const Header = async () => {
 				)}
 			>
 				<Container>
-					<div className='py-[var(--pad-m)] xl:py-[var(--pad-d)] 3xl:py-[var(--pad-w)] flex justify-between items-center gap-4'>
+					<div className='py-[var(--pad-m)] xl:py-[var(--pad-d)] 3xl:py-[var(--pad-w)] flex justify-between items-center gap-2 min-[400px]:gap-4'>
 						<Link
 							href='/'
 							aria-label={`${settings.companyName} — на головну`}
-							className='relative block shrink-0 h-[var(--logo-m)] w-[calc(var(--logo-m)*2.24)] xl:h-[var(--logo-d)] xl:w-[calc(var(--logo-d)*2.24)] 3xl:h-[var(--logo-w)] 3xl:w-[calc(var(--logo-w)*2.24)]'
+							// На вузьких телефонах (320 px) логотип стискається, щоб іконки не виходили за край
+							className='relative block min-w-[72px] shrink h-[var(--logo-m)] w-[calc(var(--logo-m)*2.24)] xl:h-[var(--logo-d)] xl:w-[calc(var(--logo-d)*2.24)] 3xl:h-[var(--logo-w)] 3xl:w-[calc(var(--logo-w)*2.24)]'
 						>
 							<Logo settings={settings} priority />
 						</Link>
@@ -78,7 +79,7 @@ export const Header = async () => {
 								</button>
 							</Form>
 						)}
-						<div className='flex items-center gap-6 3xl:gap-10'>
+						<div className='flex shrink-0 items-center gap-3 min-[400px]:gap-6 3xl:gap-10'>
 							{header.showPhone && settings.phone && (
 								<a href={`tel:${settings.phone}`} className='flex items-center gap-2 3xl:gap-3' aria-label={`Зателефонувати ${settings.phone}`}>
 									<span data-icon className={iconClass}>

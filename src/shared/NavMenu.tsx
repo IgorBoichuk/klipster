@@ -22,13 +22,14 @@ export const NavMenu = ({ custom, footer, burger, header }: NavMenuProps) => {
 			onClick={burger ? closePopup : undefined}
 			className={cn(
 				!burger && !footer && 'hidden lg:block',
-				burger && 'absolute right-4 h-max w-max px-4 top-[60px] rounded-xl lg:hidden bg-cyellow shadow-[5px_10px_30px_0px_rgba(187,187,211,0.50)]'
+				burger &&
+					'absolute right-4 h-max w-max min-w-[220px] max-w-[calc(100vw-2rem)] px-4 top-[60px] rounded-xl lg:hidden bg-cyellow shadow-[5px_10px_30px_0px_rgba(187,187,211,0.50)]'
 			)}
 		>
 			<ul
 				className={cn(
 					'flex',
-					burger && 'text-start gap-2 text-xl py-3',
+					burger && 'flex-col text-start gap-2 text-xl py-3',
 					header && 'flex flex-wrap justify-center text-center gap-x-8 gap-y-2 3xl:gap-12 text-sm lg:text-base xl:text-lg 3xl:text-2xl',
 					footer && 'grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-2 3xl:gap-6 text-center text-xs xl:text-lg 3xl:text-2xl',
 					custom
@@ -40,7 +41,8 @@ export const NavMenu = ({ custom, footer, burger, header }: NavMenuProps) => {
 						<li
 							key={item.href}
 							className={cn(
-								burger && 'rounded-xl bg-cwhite shadow-md',
+								burger && 'rounded-xl shadow-md',
+								burger && (isActive ? 'bg-cdark' : 'bg-cwhite'),
 								header && 'flex-1 text-[var(--hdr-text,#fafaff)] rounded-t-lg border-cdarkgray border-t-[1px] hover:bg-[var(--hdr-accent,#ffc722)]',
 								header && isActive && 'bg-[var(--hdr-accent,#ffc722)]'
 							)}
@@ -51,7 +53,7 @@ export const NavMenu = ({ custom, footer, burger, header }: NavMenuProps) => {
 								className={cn(
 									'block w-full',
 									burger && 'py-2 px-6',
-									burger && isActive && 'text-cyellow',
+									burger && (isActive ? 'text-cyellow' : 'text-cdark'),
 									header && 'flex justify-center gap-6 items-center text-nowrap px-6 py-2 3xl:py-4',
 									footer && 'text-[var(--ftr-text,#fafaff)] hover:text-cyellow text-center',
 									footer && isActive && 'text-cyellow'

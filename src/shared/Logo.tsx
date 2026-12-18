@@ -8,5 +8,5 @@ export const Logo = ({ settings, priority = false }: { settings: SiteSettings; p
 		// eslint-disable-next-line @next/next/no-img-element
 		<img src={settings.logo} alt={settings.companyName} className='absolute inset-0 h-full w-full object-contain object-left' />
 	) : (
-		<Image src={LogoImg} fill priority={priority} alt={settings.companyName} />
+		<Image src={LogoImg} fill priority={priority} alt={settings.companyName} className='object-contain object-left' />
 	);
