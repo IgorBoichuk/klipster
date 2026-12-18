@@ -8,6 +8,7 @@ import { createOrder } from '@/helpers/api';
 import { saveLastOrder } from '@/helpers/lastOrder';
 import { SectionTitle } from '@/shared/SectionTitle';
 import { CityAutocomplete } from '@/shared/checkout/CityAutocomplete';
+import { StreetAutocomplete } from '@/shared/checkout/StreetAutocomplete';
 import { DepartmentPicker } from '@/shared/checkout/DepartmentPicker';
 import { cn, formatPrice } from '@/config';
 import { useSite } from '@/app/providers/SiteProvider';
@@ -61,7 +62,11 @@ const Checkout = () => {
 	const [upPostcode, setUpPostcode] = useState('');
 	const [city, setCity] = useState<NpCity | null>(null);
 	const [department, setDepartment] = useState<NpDepartment | null>(null);
-	const [address, setAddress] = useState('');
+	// Кур'єр НП: вулиця з підказок довідника, будинок, квартира → «вул. Хрещатик, буд. 1, кв. 5»
+	const [street, setStreet] = useState('');
+	const [house, setHouse] = useState('');
+	const [flat, setFlat] = useState('');
+	const address = [street.trim(), house.trim() && `буд. ${house.trim()}`, flat.trim() && `кв. ${flat.trim()}`].filter(Boolean).join(', ');
 	const [comment, setComment] = useState('');
 	const [website, setWebsite] = useState(''); // пастка для ботів
 	const [isSubmitting, setIsSubmitting] = useState(false);
@@ -92,6 +97,7 @@ const Checkout = () => {
 		if (carrier === 'novaposhta') {
 			if (!city) return setError('Оберіть місто зі списку');
 			if (delivery === 'department' && !department) return setError('Оберіть відділення Нової Пошти');
+			if (delivery === 'courier' && (street.trim().length < 2 || !house.trim())) return setError('Вкажіть вулицю й номер будинку');
 		} else {
 			if (upCity.trim().length < 2) return setError('Вкажіть населений пункт');
 			if (!/^\d{5}$/.test(upPostcode.trim())) return setError('Вкажіть індекс відділення Укрпошти — 5 цифр');
@@ -345,6 +351,7 @@ const Checkout = () => {
 										onChange={selected => {
 											setCity(selected);
 											setDepartment(null);
+											setStreet('');
 										}}
 										inputClassName={inputClass}
 									/>
@@ -360,20 +367,44 @@ const Checkout = () => {
 								)}
 
 								{city && delivery === 'courier' && (
-									<div>
-										<label htmlFor='address' className={labelClass}>
-											Адреса *
-										</label>
-										<input
-											id='address'
-											required
-											maxLength={128}
-											autoComplete='street-address'
-											placeholder='Вулиця, будинок, квартира'
-											value={address}
-											onChange={e => setAddress(e.target.value)}
-											className={inputClass}
-										/>
+									<div className='flex flex-col gap-3 3xl:gap-5'>
+										<div>
+											<label htmlFor='street' className={labelClass}>
+												Вулиця *
+											</label>
+											<StreetAutocomplete cityRef={city.ref} value={street} onChange={setStreet} inputClassName={inputClass} />
+										</div>
+										<div className='grid grid-cols-2 gap-3 3xl:gap-5'>
+											<div>
+												<label htmlFor='house' className={labelClass}>
+													Будинок *
+												</label>
+												<input
+													id='house'
+													required
+													maxLength={10}
+													autoComplete='off'
+													placeholder='12-А'
+													value={house}
+													onChange={e => setHouse(e.target.value)}
+													className={inputClass}
+												/>
+											</div>
+											<div>
+												<label htmlFor='flat' className={labelClass}>
+													Квартира
+												</label>
+												<input
+													id='flat'
+													maxLength={10}
+													autoComplete='off'
+													placeholder='5'
+													value={flat}
+													onChange={e => setFlat(e.target.value)}
+													className={inputClass}
+												/>
+											</div>
+										</div>
 									</div>
 								)}
 

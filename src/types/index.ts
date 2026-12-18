@@ -88,6 +88,12 @@ export interface NpCity {
 	type: string; // місто / село / смт
 }
 
+/** Вулиця з довідника Нової Пошти (підказка в адресі кур'єрської доставки) */
+export interface NpStreet {
+	ref: string;
+	name: string; // «вул. Хрещатик»
+}
+
 export interface NpDepartment {
 	ref: string;
 	number: number;
