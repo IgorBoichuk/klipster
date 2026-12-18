@@ -1,6 +1,8 @@
 import type { NextApiRequest, NextApiResponse } from 'next';
 import { adminApi, AdminError } from '@/server/adminAuth';
 import { buildExport, EXPORT_TITLES, exportFields, siteOrigin } from '@/server/importExport/exporter';
+import { previewProductsYml } from '@/server/importExport/products';
+import { getSiteSettings } from '@/server/siteSettings';
 import { getProfile, parseExportSettings } from '@/server/importExport/profiles';
 import { requestOrigin } from '@/server/importExport/request';
 import { firstParam } from '@/server/http';
@@ -21,6 +23,7 @@ const send = async (req: NextApiRequest, res: NextApiResponse, settings: ExportP
  * GET /api/admin/export?profile=3 — файл за збереженим профілем
  * POST /api/admin/export { settings } — файл за поточними налаштуваннями сторінки
  * GET /api/admin/export?meta=1 — поля для вибору в адмінці
+ * POST /api/admin/export { settings, preview: true } — перевірка структури XML на перших товарах (текст, не файл)
  */
 export default adminApi({
 	GET: async (req, res) => {
@@ -30,6 +33,14 @@ export default adminApi({
 		await send(req, res, profile.settings);
 	},
 	POST: async (req, res) => {
-		await send(req, res, parseExportSettings(((req.body ?? {}) as Record<string, unknown>).settings));
+		const body = (req.body ?? {}) as Record<string, unknown>;
+		const settings = parseExportSettings(body.settings);
+		if (body.preview === true) {
+			if (settings.entity !== 'products') throw new AdminError('Структура XML — лише для товарів');
+			const site = await getSiteSettings();
+			const origin = await siteOrigin(requestOrigin(req));
+			return previewProductsYml({ filters: settings.filters, options: settings.options, origin }, site.companyName || 'Shop', settings.xmlTemplate);
+		}
+		await send(req, res, settings);
 	},
 });

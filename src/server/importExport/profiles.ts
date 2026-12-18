@@ -5,6 +5,8 @@ import { ensureSiteTables } from '../schema';
 import { str, toNumber } from '../admin/common';
 import { FUNCTION_BY_KEY } from '@/shared/importFunctions';
 import { ENTITY_DEFS } from './entities';
+import { compileTemplate, TemplateError } from './xmlTemplate';
+import { DEFAULT_YML_TEMPLATE } from '@/shared/ymlTemplate';
 import type {
 	ColumnMapping,
 	ExportEntity,
@@ -240,6 +242,19 @@ export const DEFAULT_EXPORT_OPTIONS: ExportOptions = {
 	header: true,
 };
 
+/** Структура XML: перевіряємо одразу при збереженні, щоб помилка не виринула вночі в автозавданні */
+const parseXmlTemplate = (raw: unknown) => {
+	const text = typeof raw === 'string' ? raw.replace(/\r\n/g, '\n') : '';
+	if (!text.trim() || text.trim() === DEFAULT_YML_TEMPLATE.trim()) return '';
+	try {
+		compileTemplate(text);
+	} catch (error) {
+		if (error instanceof TemplateError) throw new AdminError(`Структура XML: ${error.message}`);
+		throw error;
+	}
+	return text;
+};
+
 export const parseExportSettings = (raw: unknown): ExportProfileSettings => {
 	const body = object(raw);
 	const entity = oneOf(body.entity, EXPORT_ENTITIES, 'products');
@@ -289,6 +304,7 @@ export const parseExportSettings = (raw: unknown): ExportProfileSettings => {
 			header: options.header !== false,
 		},
 		publish: { enabled: publish.enabled === true && Boolean(fileName), fileName },
+		xmlTemplate: parseXmlTemplate(body.xmlTemplate),
 	};
 };
 

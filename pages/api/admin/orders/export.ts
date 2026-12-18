@@ -43,6 +43,7 @@ export default adminApi({
 		const file = await buildExport(
 			{
 				entity: 'orders',
+				xmlTemplate: '',
 				format,
 				fields: [],
 				attributes: 'none',

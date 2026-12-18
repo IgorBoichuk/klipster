@@ -66,8 +66,12 @@ export const buildExport = async (settings: ExportProfileSettings, origin: strin
 	if (format === 'yml') {
 		if (entity !== 'products') throw new AdminError('YML — лише для товарів');
 		const site = await getSiteSettings();
-		const data = await exportProductsYml({ filters: settings.filters, options: settings.options, origin }, site.companyName || 'Shop');
-		return { data, contentType: CONTENT_TYPES.yml, extension: 'xml', rows: (data.toString('utf8').match(/<offer /g) ?? []).length };
+		const { data, rows } = await exportProductsYml(
+			{ filters: settings.filters, options: settings.options, origin },
+			site.companyName || 'Shop',
+			settings.xmlTemplate
+		);
+		return { data, contentType: CONTENT_TYPES.yml, extension: 'xml', rows };
 	}
 	const table =
 		entity === 'products'
