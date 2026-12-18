@@ -7,11 +7,19 @@ import { requireConfig } from '../../src/server/config';
 // перезавантаження відкривало б нове підключення до бази.
 const holder = globalThis as unknown as { prismaHolder?: { url: string; client: PrismaClient } };
 
+// Типово Prisma відкриває до «ядра процесора × 2 + 1» підключень: на хостингу з десятками ядер це впирається
+// в ліміт підключень MySQL на користувача. Для магазину вистачає 10; своє значення можна задати в адресі бази.
+const POOL_LIMIT = 10;
+const withPoolLimit = (url: string) => {
+	if (/[?&]connection_limit=/.test(url)) return url;
+	return `${url}${url.includes('?') ? '&' : '?'}connection_limit=${POOL_LIMIT}`;
+};
+
 export const getPrisma = (): PrismaClient => {
 	const { databaseUrl } = requireConfig();
 	if (holder.prismaHolder?.url !== databaseUrl) {
 		holder.prismaHolder?.client.$disconnect().catch(() => undefined);
-		holder.prismaHolder = { url: databaseUrl, client: new PrismaClient({ datasourceUrl: databaseUrl }) };
+		holder.prismaHolder = { url: databaseUrl, client: new PrismaClient({ datasourceUrl: withPoolLimit(databaseUrl) }) };
 	}
 	return holder.prismaHolder.client;
 };

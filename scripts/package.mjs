@@ -103,6 +103,40 @@ try {
 }
 
 step('Скрипти запуску й інструкція');
+// package.json збірки без скриптів розробки: npm start і панелі хостингу запускають server.js (він бере порт
+// із PORT), а не next start. У dependencies — точні версії всіх пакетів збірки: інакше «npm install» на хостингу
+// вважав би їх зайвими й видалив
+const bundled = {};
+const platformOnly = {}; // пакети під одну ОС/процесор (sharp, движки): optional — npm пропустить чужі
+const modulesDir = path.join(out, 'node_modules');
+for (const entry of fs.readdirSync(modulesDir)) {
+	if (entry.startsWith('.')) continue;
+	const names = entry.startsWith('@') ? fs.readdirSync(path.join(modulesDir, entry)).map(sub => `${entry}/${sub}`) : [entry];
+	for (const name of names) {
+		const file = path.join(modulesDir, name, 'package.json');
+		if (!fs.existsSync(file)) continue;
+		const meta = JSON.parse(fs.readFileSync(file, 'utf8'));
+		(meta.os || meta.cpu || meta.libc ? platformOnly : bundled)[name] = meta.version;
+	}
+}
+fs.writeFileSync(
+	path.join(out, 'package.json'),
+	`${JSON.stringify(
+		{
+			name: pkg.name,
+			version: pkg.version,
+			private: true,
+			main: 'server.js',
+			scripts: { start: 'node server.js' },
+			engines: { node: '>=20' },
+			dependencies: bundled,
+			optionalDependencies: platformOnly,
+		},
+		null,
+		2
+	)}
+`
+);
 fs.writeFileSync(
 	path.join(out, 'start.sh'),
 	`#!/bin/sh
@@ -135,7 +169,10 @@ fs.writeFileSync(
 	].join('\r\n')
 );
 // Інструкція — звичайний текст для Блокнота: UTF-8 з BOM і переносами рядків Windows
-const readme = fs.readFileSync(path.join(root, 'docs/readme.txt'), 'utf8').replace(/^\uFEFF/, '').replace(/\r?\n/g, '\r\n');
+const readme = fs
+	.readFileSync(path.join(root, 'docs/readme.txt'), 'utf8')
+	.replace(/^\uFEFF/, '')
+	.replace(/\r?\n/g, '\r\n');
 fs.writeFileSync(path.join(out, 'readme.txt'), `\uFEFF${readme}`);
 fs.copyFileSync(path.join(root, 'docs/env.example'), path.join(out, '.env.example'));
 
