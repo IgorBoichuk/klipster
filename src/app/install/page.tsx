@@ -126,8 +126,8 @@ const InstallPage = () => {
 						{done && <p>Таблиці створено, налаштування збережено. Увійдіть в адмінку, щоб додати товари, контакти й способи доставки.</p>}
 						{result?.demo && (
 							<p>
-								Додано демонстраційні товари: {result.demo.categories} категорії, {result.demo.products} товарів. Їх можна змінити або видалити в
-								адмінці.
+								Додано демонстраційний каталог: категорій — {result.demo.categories}, товарів — {result.demo.products}. Їх можна змінити або видалити
+								в адмінці.
 							</p>
 						)}
 						{result?.warning && <p className='rounded-lg bg-amber-50 p-3 text-amber-800'>{result.warning}</p>}
@@ -278,8 +278,8 @@ const InstallPage = () => {
 								<label className='mt-3 flex items-start gap-2 text-sm'>
 									<input type='checkbox' checked={demo} onChange={e => setDemo(e.target.checked)} className='mt-1' />
 									<span>
-										<b>Додати демонстраційні товари</b> — 4 категорії по 4 товари з фото, щоб одразу побачити, як виглядає магазин. Їх можна видалити
-										в адмінці
+										<b>Додати демонстраційні товари</b> — 5 розділів по 5 категорій, 250 товарів з фото й фільтрами, щоб одразу побачити, як виглядає
+										магазин. Їх можна видалити в адмінці
 									</span>
 								</label>
 							)}
