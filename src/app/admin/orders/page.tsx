@@ -35,6 +35,17 @@ const EMPTY_SELECTION: Selection = { all: false, ids: new Set(), excluded: new S
 const AdminOrders = () => {
 	const searchParams = useSearchParams();
 	const router = useRouter();
+
+	// Увесь рядок відкриває замовлення, як посилання (Ctrl/Cmd або середня кнопка — у новій вкладці).
+	// Тег <a> навколо <tr> неприпустимий у HTML, тому — обробник кліку. Галочка, статус і кнопки
+	// в рядку працюють як звичайно; виділення тексту (телефону, ЕН) замовлення не відкриває
+	const openOrder = (event: React.MouseEvent, id: number) => {
+		if ((event.target as HTMLElement).closest('a, button, input, select, textarea, label, [data-row-ignore]')) return;
+		if (window.getSelection()?.toString()) return;
+		const url = `/admin/orders/${id}`;
+		if (event.ctrlKey || event.metaKey || event.button === 1) window.open(url, '_blank', 'noopener');
+		else if (event.button === 0) router.push(url);
+	};
 	const pathname = usePathname() ?? '/admin/orders';
 	const param = (key: string) => searchParams?.get(key) ?? '';
 	const page = Number(param('page')) || 1;
@@ -311,8 +322,13 @@ const AdminOrders = () => {
 							</thead>
 							<tbody>
 								{data.items.map(order => (
-									<tr key={order.id} className={cn('border-t border-slate-100 hover:bg-amber-50/40', isSelected(order.id) && 'bg-amber-50/60')}>
-										<td className='px-3 py-2'>
+									<tr
+										key={order.id}
+										onClick={event => openOrder(event, order.id)}
+										onAuxClick={event => openOrder(event, order.id)}
+										className={cn('border-t border-slate-100 cursor-pointer hover:bg-amber-50/40', isSelected(order.id) && 'bg-amber-50/60')}
+									>
+										<td className='px-3 py-2 cursor-default' data-row-ignore>
 											<input
 												type='checkbox'
 												checked={isSelected(order.id)}
@@ -332,7 +348,7 @@ const AdminOrders = () => {
 											<div className='text-xs 3xl:text-base text-slate-500'>{order.telephone}</div>
 										</td>
 										<td className='px-3 py-2 whitespace-nowrap'>{formatPrice(order.total)}</td>
-										<td className='px-3 py-2 min-w-56'>
+										<td className='px-3 py-2 min-w-56 cursor-default' data-row-ignore>
 											<OrderStatusSelect
 												orderId={order.id}
 												statusId={order.statusId}

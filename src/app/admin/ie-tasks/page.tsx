@@ -148,7 +148,7 @@ export default function IeTasksPage() {
 								<input
 									value={draft.name}
 									onChange={event => setDraft({ ...draft, name: event.target.value })}
-									placeholder='Прайс MAK щоранку'
+									placeholder='Введіть назву завдання'
 									className={inputClass}
 								/>
 							</Field>

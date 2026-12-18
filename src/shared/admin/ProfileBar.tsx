@@ -23,7 +23,18 @@ interface ProfileBarProps<T extends IeProfile> {
  * Вибір, збереження й видалення профілю імпорту або експорту.
  * Обрано профіль — «Зберегти» оновлює його; не обрано (або змінено назву) — створюється новий.
  */
-export const ProfileBar = <T extends IeProfile>({ kind, profiles, selectedId, onSelect, onDetach, getSettings, onSaved, onDeleted, onError, onMessage }: ProfileBarProps<T>) => {
+export const ProfileBar = <T extends IeProfile>({
+	kind,
+	profiles,
+	selectedId,
+	onSelect,
+	onDetach,
+	getSettings,
+	onSaved,
+	onDeleted,
+	onError,
+	onMessage,
+}: ProfileBarProps<T>) => {
 	const selected = profiles.find(profile => profile.id === selectedId) ?? null;
 	const [name, setName] = useState(selected?.name ?? '');
 	const [isBusy, setIsBusy] = useState(false);
@@ -94,7 +105,7 @@ export const ProfileBar = <T extends IeProfile>({ kind, profiles, selectedId, on
 					id={`${kind}-profile-name`}
 					value={name}
 					onChange={event => changeName(event.target.value)}
-					placeholder={kind === 'import' ? 'Напр.: Прайс постачальника MAK' : 'Напр.: Ціни й залишки'}
+					placeholder={kind === 'import' ? 'Напр.: Прайс постачальника' : 'Напр.: Ціни й залишки'}
 					className={inputClass}
 					maxLength={100}
 				/>

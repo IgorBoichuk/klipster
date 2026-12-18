@@ -1127,7 +1127,7 @@ export const ImportPanel = () => {
 									<input
 										value={options.label}
 										onChange={event => updateOptions({ label: event.target.value })}
-										placeholder='напр. MAK [date]'
+										placeholder='напр. Прайс [date]'
 										className={inputClass}
 									/>
 								</Field>
