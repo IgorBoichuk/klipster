@@ -5,6 +5,7 @@ import { Alert, Button, Card, Checkbox, Field, HelpPanel, Hint, inputClass } fro
 import { CategorySelect } from '@/shared/admin/CategorySelect';
 import { ProfileBar } from '@/shared/admin/ProfileBar';
 import { EXPORT_HELP } from '@/shared/admin/ieHelp';
+import { XmlTemplateDialog } from '@/shared/admin/XmlTemplateDialog';
 import { cn } from '@/config';
 import type {
 	ExportEntity,
@@ -61,6 +62,7 @@ const DEFAULT_SETTINGS: ExportProfileSettings = {
 	filters: DEFAULT_FILTERS,
 	options: DEFAULT_OPTIONS,
 	publish: { enabled: false, fileName: '' },
+	xmlTemplate: '',
 };
 
 /** Старі профілі (категорія й статус на верхньому рівні) → новий вигляд */
@@ -138,6 +140,7 @@ export const ExportPanel = () => {
 	const [error, setError] = useState<string | null>(null);
 	const [message, setMessage] = useState<string | null>(null);
 	const [busy, setBusy] = useState<string | null>(null);
+	const [showTemplate, setShowTemplate] = useState(false);
 
 	const loadProfiles = useCallback(async () => {
 		const list = await adminFetch<Array<ExportProfile | { kind: 'import' }>>('GET', '/ie-profiles');
@@ -223,6 +226,24 @@ export const ExportPanel = () => {
 	};
 
 	const savedProfile = profiles.find(profile => profile.id === profileId);
+
+	// Структура XML зберігається одразу в обраному профілі (лише вона — інші незбережені зміни сторінки не чіпаємо)
+	const saveTemplate = async (xmlTemplate: string) => {
+		update({ xmlTemplate });
+		if (savedProfile) {
+			await adminFetch<ExportProfile>('PUT', `/ie-profiles/${savedProfile.id}`, {
+				kind: 'export',
+				name: savedProfile.name,
+				settings: { ...normalize(savedProfile.settings), xmlTemplate },
+			});
+			await loadProfiles();
+			setMessage(`Структуру XML збережено в профілі «${savedProfile.name}»`);
+		} else {
+			setMessage('Структуру XML застосовано. Збережіть профіль, щоб вона запам’яталась');
+		}
+		setError(null);
+		setShowTemplate(false);
+	};
 	const publishChanged = savedProfile && JSON.stringify(normalize(savedProfile.settings)) !== JSON.stringify(settings);
 
 	return (
@@ -293,8 +314,25 @@ export const ExportPanel = () => {
 							))}
 						</select>
 					</Field>
+					{isYml && (
+						<div className='flex flex-wrap items-center gap-3 md:col-span-2'>
+							<Button onClick={() => setShowTemplate(true)}>Структура XML</Button>
+							<span className='text-sm 3xl:text-lg text-slate-600'>
+								{settings.xmlTemplate ? 'Своя структура цього профілю' : 'Стандартна структура YML'} — теги й поля файлу під вимоги маркетплейсу
+							</span>
+						</div>
+					)}
 				</div>
 			</Card>
+
+			{showTemplate && (
+				<XmlTemplateDialog
+					settings={settings}
+					profileName={savedProfile?.name ?? null}
+					onSave={saveTemplate}
+					onClose={() => setShowTemplate(false)}
+				/>
+			)}
 
 			{entity !== 'categories' && (
 				<Card title='Фільтри'>
@@ -354,7 +392,7 @@ export const ExportPanel = () => {
 									<input
 										value={filters.models}
 										onChange={event => updateFilters({ models: event.target.value })}
-										placeholder='MAK-1|MAK-2'
+										placeholder='ABC-1|ABC-2'
 										className={inputClass}
 									/>
 								</Field>

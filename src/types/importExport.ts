@@ -256,6 +256,8 @@ export interface ExportProfileSettings {
 	options: ExportOptions;
 	/** Публікація готового файлу на сайті: /feeds/<fileName> (прайс для партнерів, маркетплейсів) */
 	publish: { enabled: boolean; fileName: string };
+	/** Структура XML-прайсу (формат yml) — шаблон для конкретного маркетплейсу; порожньо — стандартний YML */
+	xmlTemplate: string;
 }
 
 export interface ImportProfile {

@@ -30,6 +30,8 @@ import { downloadImage, imageFolder, isRemoteImage, knownImageSources } from '..
 import { MULTI_SEPARATOR, parseBool, splitMulti, type Table, type TableRow, type XmlLayout } from './format';
 import { ensureFilterGroup, parseDateText } from './entities';
 import { storeReport } from './report';
+import { compileTemplate, renderTemplate, TemplateError } from './xmlTemplate';
+import { DEFAULT_YML_TEMPLATE } from '@/shared/ymlTemplate';
 import type { ExportFilters, ExportOptions, ImportIssue, ImportOptions, ImportPreview, ProductMatchKey, ReportRow } from '@/types/importExport';
 import { T, A } from '@/server/tables';
 
@@ -625,10 +627,8 @@ export const exportProducts = async (filter: ProductExportFilter): Promise<{ hea
 	return { headers, rows };
 };
 
-const xmlText = (value: string) => value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
-
-/** YML (Yandex Market Language) — формат прайсів для Prom.ua, Rozetka, Hotline та інших маркетплейсів */
-export const exportProductsYml = async (filter: ProductExportFilter, shopName: string): Promise<Buffer> => {
+/** Дані для шаблону XML-прайсу: магазин, категорії, товари (див. YML_TEMPLATE_VARIABLES) */
+export const buildYmlData = async (filter: ProductExportFilter, shopName: string) => {
 	const { filters, options } = filter;
 	const [products, reference, paths] = await Promise.all([selectProducts(filters, { special: true }), loadReference(), loadCategoryPaths()]);
 	const origin = (filter.origin ?? '').replace(/\/+$/, '');
@@ -650,51 +650,92 @@ export const exportProductsYml = async (filter: ProductExportFilter, shopName: s
 			parent = paths.parentOf.get(parent);
 		}
 	}
-	const lines: string[] = [
-		'<?xml version="1.0" encoding="UTF-8"?>',
-		`<yml_catalog date="${new Intl.DateTimeFormat('sv-SE', { timeZone: 'Europe/Kyiv', dateStyle: 'short', timeStyle: 'short' }).format(new Date())}">`,
-		'<shop>',
-		`<name>${xmlText(shopName)}</name>`,
-		`<company>${xmlText(shopName)}</company>`,
-		`<url>${xmlText(origin)}</url>`,
-		'<currencies><currency id="UAH" rate="1"/></currencies>',
-		'<categories>',
-		...[...categoryIds].map(id => {
-			const parent = paths.parentOf.get(id);
-			return `<category id="${id}"${parent ? ` parentId="${parent}"` : ''}>${xmlText(paths.nameOf(id))}</category>`;
-		}),
-		'</categories>',
-		'<offers>',
-	];
-	for (const product of products) {
+	// Бренд для маркетплейсів (Rozetka вимагає <vendor>): виробник товару, а якщо не вказаний — характеристика «Бренд»
+	const brandAttributes = new Set(
+		[...reference.attributes.values()].filter(item => /^(бренд|brand|виробник|торгова марка|марка)$/i.test(item.name.trim())).map(item => item.id)
+	);
+	const brandOf = (product: (typeof products)[number]) =>
+		reference.manufacturers.get(product.manufacturerId) ??
+		[...product.attributes].find(([id, value]) => brandAttributes.has(id) && value.trim())?.[1].trim() ??
+		'';
+	const offers = products.map(product => {
 		const categoryId = product.mainCategoryId ?? product.categoryIds[0];
 		const keyword = product.keyword && product.keyword.endsWith(`-${product.id}`) ? product.keyword : `${product.keyword || 'tovar'}-${product.id}`;
 		const special = product.special ? Number(product.special.split(':')[0]) : 0;
+		const onSale = special > 0 && special < product.price;
 		const pictures = [product.image, ...product.images].filter(Boolean).slice(0, 10).map(picture);
-		lines.push(
-			`<offer id="${product.id}" available="${product.quantity > 0 && product.status ? 'true' : 'false'}">`,
-			categoryId
-				? `<url>${xmlText(`${origin}/categories/${encodeURIComponent(paths.slugOf(categoryId))}/${encodeURIComponent(keyword)}`)}</url>`
-				: '',
-			special && special < product.price
-				? `<price>${price(special)}</price><oldprice>${price(product.price)}</oldprice>`
-				: `<price>${price(product.price)}</price>`,
-			'<currencyId>UAH</currencyId>',
-			categoryId ? `<categoryId>${categoryId}</categoryId>` : '',
-			...pictures.map(url => `<picture>${xmlText(url)}</picture>`),
-			`<name>${xmlText(product.name)}</name>`,
-			reference.manufacturers.get(product.manufacturerId) ? `<vendor>${xmlText(reference.manufacturers.get(product.manufacturerId)!)}</vendor>` : '',
-			product.sku ? `<vendorCode>${xmlText(product.sku)}</vendorCode>` : '',
-			`<stock_quantity>${Math.max(0, product.quantity)}</stock_quantity>`,
-			product.description ? `<description><![CDATA[${product.description.replace(/]]>/g, ']]&gt;')}]]></description>` : '',
-			...[...product.attributes]
-				.filter(([, value]) => value)
-				.map(([id, value]) => `<param name="${xmlText(reference.attributes.get(id)?.name ?? '')}">${xmlText(value)}</param>`),
-			'</offer>'
-		);
+		const inStock = product.quantity > 0 && product.status;
+		return {
+			id: product.id,
+			available: inStock ? 'true' : 'false',
+			inStock,
+			status: product.status,
+			url: categoryId ? `${origin}/categories/${encodeURIComponent(paths.slugOf(categoryId))}/${encodeURIComponent(keyword)}` : '',
+			price: price(onSale ? special : product.price),
+			oldPrice: onSale ? price(product.price) : '',
+			regularPrice: price(product.price),
+			currency: 'UAH',
+			categoryId: categoryId ?? '',
+			categoryName: categoryId ? paths.nameOf(categoryId) : '',
+			categoryPath: categoryId ? (paths.pathOf.get(categoryId) ?? '') : '',
+			name: product.name,
+			model: product.model,
+			sku: product.sku,
+			vendorCode: product.sku,
+			vendor: brandOf(product),
+			quantity: Math.max(0, product.quantity),
+			description: product.description,
+			picture: pictures[0] ?? '',
+			pictures,
+			params: [...product.attributes].filter(([, value]) => value).map(([id, value]) => ({ name: reference.attributes.get(id)?.name ?? '', value })),
+			ean: product.ean,
+			upc: product.upc,
+			mpn: product.mpn,
+			weight: product.weight || '',
+			length: product.length || '',
+			width: product.width || '',
+			height: product.height || '',
+			label: product.label,
+		};
+	});
+	return {
+		date: new Intl.DateTimeFormat('sv-SE', { timeZone: 'Europe/Kyiv', dateStyle: 'short', timeStyle: 'short' }).format(new Date()),
+		shop: { name: shopName, company: shopName, url: origin, currency: 'UAH' },
+		count: offers.length,
+		categories: [...categoryIds].map(id => ({
+			id,
+			parentId: paths.parentOf.get(id) ?? '',
+			name: paths.nameOf(id),
+			path: paths.pathOf.get(id) ?? '',
+		})),
+		offers,
+	};
+};
+
+/** Шаблон профілю або стандартний; помилку в шаблоні показуємо адміну зрозуміло */
+const compileYml = (template: string) => {
+	try {
+		return compileTemplate(template.trim() ? template : DEFAULT_YML_TEMPLATE);
+	} catch (error) {
+		if (error instanceof TemplateError) throw new AdminError(`Структура XML: ${error.message}`);
+		throw error;
 	}
-	lines.push('</offers>', '</shop>', '</yml_catalog>');
-	return Buffer.from(lines.filter(Boolean).join('\n'), 'utf8');
+};
+
+/** XML-прайс для маркетплейсів (YML: Prom.ua, Rozetka, Hotline…) за структурою з профілю */
+export const exportProductsYml = async (filter: ProductExportFilter, shopName: string, template = '') => {
+	const nodes = compileYml(template);
+	const data = await buildYmlData(filter, shopName);
+	return { data: Buffer.from(renderTemplate(nodes, data).text, 'utf8'), rows: data.count };
+};
+
+/** Попередній перегляд у редакторі структури: перші кілька товарів і змінні, яких немає в даних */
+export const previewProductsYml = async (filter: ProductExportFilter, shopName: string, template: string, limit = 3) => {
+	const nodes = compileYml(template);
+	const filters = { ...filter.filters, limit: Math.min(filter.filters.limit || limit, limit) };
+	const data = await buildYmlData({ ...filter, filters }, shopName);
+	const { text, missing } = renderTemplate(nodes, data);
+	return { text, missing, rows: data.count };
 };
 
 // ---------- імпорт: розбір файлу ----------

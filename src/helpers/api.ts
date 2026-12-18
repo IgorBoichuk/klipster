@@ -57,6 +57,9 @@ export const fetchSingleProduct = (id: number, signal?: AbortSignal) =>
 export const searchProducts = (query: string, page: number, pageSize: number, signal?: AbortSignal) =>
 	get<ProductsPage>('/api/search', { query, page, pageSize }, 'Не вдалося виконати пошук', signal);
 
+export const fetchProductsByIds = (ids: number[], signal?: AbortSignal) =>
+	get<ProductSummary[]>('/api/getViewed', { ids: ids.join(',') }, 'Не вдалося завантажити товари', signal);
+
 export const fetchRecommended = (limit: number, signal?: AbortSignal) =>
 	get<ProductSummary[]>('/api/getRecommended', { limit }, 'Не вдалося завантажити рекомендації', signal);
 

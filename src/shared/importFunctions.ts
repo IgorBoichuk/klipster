@@ -74,8 +74,8 @@ export const IMPORT_FUNCTIONS: FnDef[] = [
 		key: 'prepend',
 		group: 'Текст',
 		label: 'Додати на початок',
-		help: 'Дописати текст перед значенням: «12345» → «MAK-12345». Порожні значення не змінюються.',
-		params: [{ key: 'text', label: 'Текст', type: 'text', placeholder: 'MAK-' }],
+		help: 'Дописати текст перед значенням: «12345» → «ABC-12345». Порожні значення не змінюються.',
+		params: [{ key: 'text', label: 'Текст', type: 'text', placeholder: 'ABC-' }],
 	},
 	{
 		key: 'combine',
