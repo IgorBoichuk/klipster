@@ -20,3 +20,15 @@ export const addViewedProduct = (product: ProductSummary) => {
 	localStorage.setItem(VIEWED_STORAGE_KEY, JSON.stringify(list.slice(0, MAX_ITEMS)));
 	window.dispatchEvent(new Event(VIEWED_EVENT));
 };
+
+/**
+ * Після звірки з сервером: прибирає зі збереженого списку товари, яких уже немає (видалені, вимкнені),
+ * і оновлює ціну, наявність тощо в решти. Список перечитується, щоб не втратити товар, доданий під час запиту
+ */
+export const syncViewedProducts = (checkedIds: number[], fresh: ProductSummary[]) => {
+	const checked = new Set(checkedIds);
+	const byId = new Map(fresh.map(product => [product.id, product]));
+	const current = readViewedProducts();
+	const next = current.filter(item => !checked.has(item.id) || byId.has(item.id)).map(item => byId.get(item.id) ?? item);
+	if (JSON.stringify(next) !== JSON.stringify(current)) localStorage.setItem(VIEWED_STORAGE_KEY, JSON.stringify(next));
+};

@@ -603,6 +603,22 @@ export const searchProducts = async (query: string, page: number, pageSize: numb
 	};
 };
 
+/**
+ * «Ви переглядали»: браузер зберігає лише знімки товарів, тож перед показом звіряємося з базою —
+ * повертаємо актуальні дані тільки тих товарів, що існують і увімкнені, у тому ж порядку
+ */
+export const getProductsByIds = async (ids: number[]): Promise<ProductSummary[]> => {
+	const unique = [...new Set(ids)];
+	if (unique.length === 0) return [];
+	const rows = await prisma.$queryRaw<Array<{ id: number }>>`
+		SELECT p.product_id AS id
+		FROM ${T.product} p
+		JOIN ${T.product_to_store} ps ON ps.product_id = p.product_id AND ps.store_id = ${STORE_ID}
+		WHERE p.status = 1 AND p.product_id IN (${Prisma.join(unique)})`;
+	const visible = new Set(rows.map(row => toNumber(row.id)));
+	return loadSummaries(unique.filter(id => visible.has(id)));
+};
+
 export const getRecommendedProducts = async (limit: number): Promise<ProductSummary[]> => {
 	const rows = await prisma.$queryRaw<Array<{ id: number }>>`
 		SELECT p.product_id AS id
@@ -694,8 +710,16 @@ export interface SitemapEntry {
 	lastModified?: string;
 }
 
-/** Категорії з товарами й активні товари, які дозволено індексувати */
-export const getSitemapEntries = async (): Promise<{ categories: SitemapEntry[]; products: SitemapEntry[] }> => {
+export interface SitemapProduct extends SitemapEntry {
+	id: number;
+}
+
+/**
+ * Адреси для sitemap: категорії й товари, відкриті для індексації. Кешується разом із каталогом
+ * (скидається при змінах товарів і категорій): Google читає частини sitemap одну за одною, і кожна
+ * не повинна заново перебирати весь каталог
+ */
+export const getSitemapEntries = cachedIn('catalog', async (): Promise<{ categories: SitemapEntry[]; products: SitemapProduct[] }> => {
 	const [tree, index, rows] = await Promise.all([
 		getCategoryTree(),
 		getProductIndex(),
@@ -705,7 +729,8 @@ export const getSitemapEntries = async (): Promise<{ categories: SitemapEntry[];
 			FROM ${T.product} p
 			LEFT JOIN ${T.seo_url} su ON su.query = CONCAT('product_id=', p.product_id)
 				AND su.store_id = ${STORE_ID} AND su.language_id = ${LANGUAGE_ID}
-			WHERE p.status = 1`,
+			WHERE p.status = 1
+			ORDER BY p.product_id`,
 	]);
 
 	const categories = tree.list
@@ -715,9 +740,35 @@ export const getSitemapEntries = async (): Promise<{ categories: SitemapEntry[];
 
 	const products = rows
 		.filter(row => index.byId.has(toNumber(row.id)) && isIndexable(row.noindex))
-		.map(row => ({ url: productUrlOf(tree, index, toNumber(row.id), row.keyword), lastModified: row.modified ?? undefined }));
+		.map(row => ({
+			id: toNumber(row.id),
+			url: productUrlOf(tree, index, toNumber(row.id), row.keyword),
+			lastModified: row.modified ?? undefined,
+		}));
 
 	return { categories, products };
+});
+
+/** Фото товарів для sitemap (головне, потім додаткові) — лише для однієї частини sitemap, не для всього каталогу */
+export const getSitemapImages = async (ids: number[]): Promise<Map<number, string[]>> => {
+	const result = new Map<number, string[]>();
+	if (ids.length === 0) return result;
+	const rows = await prisma.$queryRaw<Array<{ id: number; image: string | null }>>`
+		SELECT product_id AS id, image FROM (
+			SELECT product_id, image, -1 AS sort_order, 0 AS product_image_id FROM ${T.product} WHERE product_id IN (${Prisma.join(ids)})
+			UNION ALL
+			SELECT product_id, image, sort_order, product_image_id FROM ${T.product_image} WHERE product_id IN (${Prisma.join(ids)})
+		) images
+		ORDER BY product_id, sort_order, product_image_id`;
+	for (const row of rows) {
+		const url = imageUrl(row.image);
+		if (!url) continue;
+		const id = toNumber(row.id);
+		const list = result.get(id) ?? [];
+		if (!list.includes(url)) list.push(url);
+		result.set(id, list);
+	}
+	return result;
 };
 
 /**
