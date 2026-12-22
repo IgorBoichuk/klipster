@@ -37,12 +37,28 @@ const MAX_PAGE_SIZE = 200;
 export interface ProductListQuery {
 	q?: string;
 	categoryId?: number;
+	withoutCategory?: boolean; // лише товари, не прив'язані до жодної наявної категорії
 	status?: 'on' | 'off';
+	priceFrom?: number;
+	priceTo?: number;
+	quantityFrom?: number;
+	quantityTo?: number;
 	page: number;
 	pageSize: number;
 }
 
-export const listProducts = async ({ q, categoryId, status, page, pageSize }: ProductListQuery): Promise<AdminProductList> => {
+export const listProducts = async ({
+	q,
+	categoryId,
+	withoutCategory,
+	status,
+	priceFrom,
+	priceTo,
+	quantityFrom,
+	quantityTo,
+	page,
+	pageSize,
+}: ProductListQuery): Promise<AdminProductList> => {
 	const size = Math.min(Math.max(pageSize, 1), MAX_PAGE_SIZE);
 	const conditions: Prisma.Sql[] = [];
 
@@ -57,7 +73,17 @@ export const listProducts = async ({ q, categoryId, status, page, pageSize }: Pr
 		conditions.push(Prisma.sql`p.product_id IN (
 			SELECT product_id FROM ${T.product_to_category} WHERE category_id IN (${Prisma.join(branch)}))`);
 	}
+	// Прив'язка до видаленої категорії теж вважається «без категорії» — на сайті такий товар ніде не показується
+	if (withoutCategory) {
+		conditions.push(Prisma.sql`NOT EXISTS (
+			SELECT 1 FROM ${T.product_to_category} pc JOIN ${T.category} c ON c.category_id = pc.category_id
+			WHERE pc.product_id = p.product_id)`);
+	}
 	if (status) conditions.push(Prisma.sql`p.status = ${status === 'on' ? 1 : 0}`);
+	if (priceFrom !== undefined) conditions.push(Prisma.sql`p.price >= ${priceFrom}`);
+	if (priceTo !== undefined) conditions.push(Prisma.sql`p.price <= ${priceTo}`);
+	if (quantityFrom !== undefined) conditions.push(Prisma.sql`p.quantity >= ${quantityFrom}`);
+	if (quantityTo !== undefined) conditions.push(Prisma.sql`p.quantity <= ${quantityTo}`);
 
 	const where = conditions.length ? Prisma.sql`WHERE ${Prisma.join(conditions, ' AND ')}` : Prisma.empty;
 
@@ -425,4 +451,42 @@ export const setProductsStatus = async (ids: number[], status: boolean) => {
 	await prisma.$executeRaw`
 		UPDATE ${T.product} SET status = ${status ? 1 : 0}, date_modified = NOW() WHERE product_id IN (${Prisma.join(ids)})`;
 	invalidateCatalog();
+};
+
+/**
+ * Масове перенесення в категорію.
+ * move — товари лишаються лише в цій категорії (вона ж основна);
+ * add — категорія додається до наявних (основною стає лише в товарів, у яких основної не було).
+ * Старі адреси товарів не ламаються: сторінка знаходить товар за його адресою, canonical веде на нову категорію.
+ */
+export const setProductsCategory = async (ids: number[], categoryId: number, mode: 'move' | 'add') => {
+	if (!ids.length) return { updated: 0 };
+	const exists = await prisma.$queryRaw<Array<{ id: number }>>`
+		SELECT category_id AS id FROM ${T.category} WHERE category_id = ${categoryId} LIMIT 1`;
+	if (!exists.length) throw new AdminError('Категорію не знайдено — оновіть сторінку');
+	const list = Prisma.join(ids);
+	await prisma.$transaction(async tx => {
+		if (mode === 'move') {
+			await tx.$executeRaw`DELETE FROM ${T.product_to_category} WHERE product_id IN (${list})`;
+			await tx.$executeRaw`
+				INSERT INTO ${T.product_to_category} (product_id, category_id, main_category)
+				VALUES ${Prisma.join(ids.map(id => Prisma.sql`(${id}, ${categoryId}, 1)`))}`;
+		} else {
+			await tx.$executeRaw`
+				INSERT IGNORE INTO ${T.product_to_category} (product_id, category_id, main_category)
+				VALUES ${Prisma.join(ids.map(id => Prisma.sql`(${id}, ${categoryId}, 0)`))}`;
+			const withMain = await tx.$queryRaw<Array<{ id: number }>>`
+				SELECT DISTINCT product_id AS id FROM ${T.product_to_category} WHERE main_category = 1 AND product_id IN (${list})`;
+			const has = new Set(withMain.map(row => Number(row.id)));
+			const orphans = ids.filter(id => !has.has(id));
+			if (orphans.length) {
+				await tx.$executeRaw`
+					UPDATE ${T.product_to_category} SET main_category = 1
+					WHERE category_id = ${categoryId} AND product_id IN (${Prisma.join(orphans)})`;
+			}
+		}
+		await tx.$executeRaw`UPDATE ${T.product} SET date_modified = NOW() WHERE product_id IN (${list})`;
+	});
+	invalidateCatalog();
+	return { updated: ids.length };
 };
