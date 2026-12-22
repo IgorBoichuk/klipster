@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react
 import { adminFetch, invalidateReference } from '@/shared/admin/api';
 import { Alert, Button, Card, Checkbox, Field, HelpPanel, Hint, inputClass } from '@/shared/admin/ui';
 import { ProfileBar } from '@/shared/admin/ProfileBar';
+import { SearchSelect, type SearchOption } from '@/shared/admin/SearchSelect';
 import {
 	API_AUTH_HELP,
 	ENTITY_HELP,
@@ -211,45 +212,44 @@ const TargetSelect = ({
 	targets: TargetOption[];
 	onChange: (value: string) => void;
 }) => {
-	const groups = useMemo(() => {
-		const map = new Map<string, TargetOption[]>();
-		for (const target of targets) map.set(target.group, [...(map.get(target.group) ?? []), target]);
-		return [...map];
+	// Поля в порядку груп («Поля товару», «Характеристики»…) — так їх і показує список
+	const options = useMemo<SearchOption[]>(() => {
+		const order: string[] = [];
+		for (const target of targets) if (!order.includes(target.group)) order.push(target.group);
+		return order.flatMap(group =>
+			targets
+				.filter(target => target.group === group)
+				.map(target => ({ value: target.value, label: target.label, group, suffix: target.required ? ' *' : '' }))
+		);
 	}, [targets]);
+	const canCreate = targets.some(target => target.group === 'Характеристики');
 	const newName = column
 		.replace(/^.*\[(.+?)\]$/, '$1')
 		.replace(/^.*\//, '')
 		.replace(/^характеристика\s*:\s*/i, '')
 		.trim()
 		.slice(0, 64);
-	const known = value === '' || targets.some(target => target.value === value) || value.startsWith('n:');
+	// Нова характеристика: з назвою колонки або з тим, що введено в пошук
+	const extra = useCallback(
+		(query: string): SearchOption[] => {
+			if (!canCreate) return [];
+			const names = [...new Set([query.slice(0, 64), newName].filter(Boolean))];
+			return names.map(name => ({ value: `n:${name}`, label: `+ Створити «${name}»`, group: 'Нова характеристика' }));
+		},
+		[canCreate, newName]
+	);
 
 	return (
-		<select
+		<SearchSelect
 			value={value}
-			onChange={event => onChange(event.target.value)}
-			className={cn(inputClass, value ? 'border-amber-400 bg-amber-50' : '')}
-			aria-label={`Поле для колонки ${column}`}
-		>
-			<option value=''>— не імпортувати —</option>
-			{groups.map(([group, options]) => (
-				<optgroup key={group} label={group}>
-					{options.map(option => (
-						<option key={option.value} value={option.value}>
-							{option.label}
-							{option.required ? ' *' : ''}
-						</option>
-					))}
-				</optgroup>
-			))}
-			{targets.some(target => target.group === 'Характеристики') && (
-				<optgroup label='Нова характеристика'>
-					<option value={`n:${newName}`}>+ Створити «{newName}»</option>
-					{value.startsWith('n:') && value !== `n:${newName}` && <option value={value}>+ Створити «{value.slice(2)}»</option>}
-				</optgroup>
-			)}
-			{!known && <option value={value}>Невідоме поле ({value})</option>}
-		</select>
+			options={options}
+			onChange={onChange}
+			emptyLabel='— не імпортувати —'
+			extra={extra}
+			unknownLabel={current => (current.startsWith('n:') ? `+ Створити «${current.slice(2)}»` : `Невідоме поле (${current})`)}
+			className={value ? 'border-amber-400 bg-amber-50' : ''}
+			ariaLabel={`Поле для колонки ${column}`}
+		/>
 	);
 };
 
@@ -283,18 +283,15 @@ const DefaultsEditor = ({
 					</Button>
 				</div>
 			))}
-			<select
-				value=''
-				onChange={event => event.target.value && onChange({ ...defaults, [event.target.value]: '' })}
-				className={cn(inputClass, 'w-auto')}
-			>
-				<option value=''>+ Значення за замовчуванням для поля…</option>
-				{free.map(target => (
-					<option key={target.value} value={target.value}>
-						{target.label}
-					</option>
-				))}
-			</select>
+			<div className='max-w-sm'>
+				<SearchSelect
+					value=''
+					options={free.map(target => ({ value: target.value, label: target.label, group: target.group }))}
+					onChange={target => target && onChange({ ...defaults, [target]: '' })}
+					placeholder='+ Значення за замовчуванням для поля…'
+					ariaLabel='Додати значення за замовчуванням'
+				/>
+			</div>
 		</div>
 	);
 };
